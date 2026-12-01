@@ -11,7 +11,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { spawn, execFile } from 'child_process';
+import { spawn, execFile, execFileSync } from 'child_process';
 
 const CONFIG_PATH = path.resolve(process.cwd(), 'data', 'jarvis', 'windows_worker_config.json');
 
@@ -154,6 +154,109 @@ function scanStartMenuShortcuts(dir, category = 'Desktop App', depth = 0, out = 
   return out;
 }
 
+let startAppsCache = { fetchedAt: 0, items: [] };
+const START_APPS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function discoverStartApps() {
+  const now = Date.now();
+  if (startAppsCache.items.length > 0 && now - startAppsCache.fetchedAt < START_APPS_CACHE_TTL_MS) {
+    return startAppsCache.items;
+  }
+
+  try {
+    const raw = execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress'],
+      { encoding: 'utf-8', timeout: 8000, windowsHide: true }
+    ).trim();
+
+    if (!raw) return startAppsCache.items;
+    const parsed = JSON.parse(raw);
+    const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    const results = [];
+
+    for (const item of list) {
+      const name = String(item?.Name || '').trim();
+      const appId = String(item?.AppID || '').trim();
+      if (!name || !appId) continue;
+      if (/uninstall|remove|readme|help|website|manual|updater|license/i.test(name)) continue;
+
+      const isDrivePath = /^[a-zA-Z]:[/\\]/.test(appId);
+      let kind = 'appsfolder';
+      if (isDrivePath) {
+        if (!fs.existsSync(appId)) continue;
+        kind = appId.toLowerCase().endsWith('.lnk') ? 'lnk' : 'exe';
+      }
+
+      results.push({
+        id: `app_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+        name,
+        kind,
+        targetPath: appId,
+        category: 'Start Apps'
+      });
+    }
+
+    startAppsCache = { fetchedAt: now, items: results };
+    return results;
+  } catch {
+    return startAppsCache.items;
+  }
+}
+
+function discoverRobloxApps(localAppData) {
+  const results = [];
+  const versionsDir = path.join(localAppData, 'Roblox', 'Versions');
+  if (!fs.existsSync(versionsDir)) return results;
+
+  try {
+    const dirs = fs
+      .readdirSync(versionsDir, { withFileTypes: true })
+      .filter(d => d.isDirectory())
+      .map(d => {
+        const full = path.join(versionsDir, d.name);
+        let mtimeMs = 0;
+        try {
+          mtimeMs = fs.statSync(full).mtimeMs;
+        } catch {}
+        return { full, mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    let studioFound = false;
+    let playerFound = false;
+    for (const dir of dirs) {
+      if (!studioFound) {
+        const studioExe = path.join(dir.full, 'RobloxStudioBeta.exe');
+        if (fs.existsSync(studioExe)) {
+          results.push({
+            name: 'Roblox Studio',
+            targetPath: studioExe,
+            kind: 'exe',
+            category: 'Game Dev'
+          });
+          studioFound = true;
+        }
+      }
+      if (!playerFound) {
+        const playerExe = path.join(dir.full, 'RobloxPlayerBeta.exe');
+        if (fs.existsSync(playerExe)) {
+          results.push({
+            name: 'Roblox Player',
+            targetPath: playerExe,
+            kind: 'exe',
+            category: 'Games'
+          });
+          playerFound = true;
+        }
+      }
+      if (studioFound && playerFound) break;
+    }
+  } catch {}
+
+  return results;
+}
+
 function discoverInstalledApps() {
   const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -192,6 +295,8 @@ function discoverInstalledApps() {
     }
   ].filter(a => fs.existsSync(a.targetPath));
 
+  const robloxApps = discoverRobloxApps(localAppData);
+
   const builtins = [
     { name: 'File Explorer', targetPath: 'explorer.exe', kind: 'builtin', category: 'System' },
     { name: 'Windows Terminal', targetPath: 'wt.exe', kind: 'builtin', category: 'Terminal' },
@@ -204,13 +309,16 @@ function discoverInstalledApps() {
   const shortcutApps = [
     ...scanStartMenuShortcuts(path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), 'User Apps'),
     ...scanStartMenuShortcuts(path.join(programData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'), 'System Apps'),
-    ...scanStartMenuShortcuts(path.join(os.homedir(), 'Desktop'), 'Desktop')
+    ...scanStartMenuShortcuts(path.join(os.homedir(), 'Desktop'), 'Desktop'),
+    ...scanStartMenuShortcuts(path.join(os.homedir(), 'OneDrive', 'Desktop'), 'Desktop')
   ];
+
+  const startApps = discoverStartApps();
 
   const merged = [];
   const seenNames = new Set();
 
-  for (const app of [...coreApps, ...builtins, ...shortcutApps]) {
+  for (const app of [...coreApps, ...robloxApps, ...builtins, ...shortcutApps, ...startApps]) {
     const key = app.name.trim().toLowerCase();
     if (!seenNames.has(key)) {
       seenNames.add(key);
@@ -422,8 +530,10 @@ function launchPcApplication(rawQuery, extraArgs = [], fallbackWorkspace = '') {
 
   // Normalize Indonesian & English launch phrases
   let cleaned = lower
-    .replace(/\b(tolong|coba|mohon|please|bisa|dong|ya|di|pada|pc|komputer|laptop|saya|ku|nya)\b/g, ' ')
-    .replace(/\b(buka|bukakan|jalankan|nyalakan|tampilkan|open|launch|start|run|aplikasi|app|program|software)\b/g, ' ')
+    .replace(
+      /\b(tolong|minta|coba|mohon|please|pls|can|could|would|you|bisa|bantu|aku|saya|gue|gw|ku|my|me|your|mau|ingin|pengen|buka|bukain|bukakan|jalankan|jalanin|nyalakan|nyalain|hidupkan|tampilkan|open|opening|launch|launching|start|starting|run|running|aplikasi|app|apps|program|software|di|pada|ke|dari|on|in|at|to|for|the|a|an|pc|komputer|laptop|desktop|windows|sekarang|langsung|dong|ya|deh|nih|sih|nya)\b/g,
+      ' '
+    )
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -447,11 +557,18 @@ function launchPcApplication(rawQuery, extraArgs = [], fallbackWorkspace = '') {
     powershell: 'Windows Terminal',
     tele: 'Telegram',
     telegram: 'Telegram',
+    whatsapp: 'WhatsApp',
+    wa: 'WhatsApp',
+    discord: 'Discord',
     notion: 'Notion',
     cursor: 'Cursor',
     blender: 'Blender',
     capcut: 'CapCut',
-    dbeaver: 'DBeaver'
+    dbeaver: 'DBeaver',
+    roblox: 'Roblox Studio',
+    'roblox studio': 'Roblox Studio',
+    'studio roblox': 'Roblox Studio',
+    'roblox player': 'Roblox Player'
   };
 
   if (aliases[cleaned]) {
@@ -459,11 +576,50 @@ function launchPcApplication(rawQuery, extraArgs = [], fallbackWorkspace = '') {
   }
 
   const apps = cachedTelemetry.installedApps || [];
-  let matched =
-    apps.find(a => a.name.toLowerCase() === cleaned) ||
-    apps.find(a => a.name.toLowerCase().startsWith(cleaned) && cleaned.length >= 2) ||
-    apps.find(a => cleaned.length >= 2 && a.name.toLowerCase().includes(cleaned)) ||
-    apps.find(a => cleaned.split(' ').some(tok => tok.length >= 3 && a.name.toLowerCase().includes(tok)));
+  const queryTokens = cleaned.split(' ').filter(t => t.length >= 2);
+  let matched = null;
+
+  if (cleaned.length >= 2) {
+    let bestScore = 0;
+    for (const app of apps) {
+      const appLower = app.name.toLowerCase();
+      let score = 0;
+      if (appLower === cleaned) {
+        score += 1000;
+      } else if (appLower.startsWith(cleaned)) {
+        score += 750;
+      } else if (appLower.includes(cleaned)) {
+        score += 500;
+      }
+
+      if (queryTokens.length > 0) {
+        const appTokens = appLower.split(/[^a-z0-9]+/).filter(Boolean);
+        let tokenMatches = 0;
+        for (const tok of queryTokens) {
+          if (appTokens.includes(tok)) {
+            tokenMatches++;
+            score += 120;
+          } else if (appLower.includes(tok)) {
+            tokenMatches++;
+            score += 60;
+          }
+        }
+        if (tokenMatches === queryTokens.length) {
+          score += 300;
+        }
+        score -= Math.max(0, appTokens.length - tokenMatches) * 5;
+      }
+
+      if (app.kind === 'exe' || app.kind === 'lnk') {
+        score += 5;
+      }
+
+      if (score >= 100 && score > bestScore) {
+        bestScore = score;
+        matched = app;
+      }
+    }
+  }
 
   // Fallback: check if text references an existing folder/file path on PC
   if (!matched) {
@@ -491,6 +647,13 @@ function launchPcApplication(rawQuery, extraArgs = [], fallbackWorkspace = '') {
   if (matched.kind === 'lnk') {
     // Explorer.exe invokes Windows .lnk shortcuts safely without cmd shell
     child = spawn('explorer.exe', [matched.targetPath], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+  } else if (matched.kind === 'appsfolder') {
+    // Explorer shell:AppsFolder launches Microsoft Store / UWP / StartApps AUMIDs safely
+    child = spawn('explorer.exe', [`shell:AppsFolder\\${matched.targetPath}`], {
       detached: true,
       stdio: 'ignore',
       windowsHide: false
@@ -542,7 +705,9 @@ const activeTaskIds = new Set();
 function isAppLaunchDirective(task) {
   if (task.type === 'pc_action') return true;
   const txt = `${task.title || ''} ${task.description || ''}`.trim();
-  return /^(tolong\s+)?(coba\s+)?(mohon\s+)?(buka|bukakan|jalankan|nyalakan|open|launch|start)\b/i.test(txt);
+  return /^(?:(?:tolong|minta\s+tolong|minta|coba|mohon|please|pls|bisa|bantu|aku\s+mau|saya\s+mau|mau)\s+)*(buka|bukain|bukakan|jalankan|jalanin|nyalakan|nyalain|hidupkan|tampilkan|open|launch|start)\b/i.test(
+    txt
+  );
 }
 
 async function runOllamaPrompt(prompt, model = 'qwen2.5-coder:3b') {

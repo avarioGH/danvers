@@ -83,7 +83,9 @@ export class TaskStore {
 
   private static persist() {
     try {
-      this.ensureInitialized();
+      if (!fs.existsSync(this.DB_DIR)) {
+        fs.mkdirSync(this.DB_DIR, { recursive: true });
+      }
       const list = Array.from(this.tasks.values());
       const tempPath = `${this.DB_FILE}.tmp`;
       fs.writeFileSync(tempPath, JSON.stringify(list, null, 2), 'utf-8');

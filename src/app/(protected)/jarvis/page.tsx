@@ -55,6 +55,7 @@ import { ProjectContextInspector } from '@/components/jarvis/ProjectContextInspe
 import { ResponsiveNavigationDrawer } from '@/components/jarvis/ResponsiveNavigationDrawer';
 import { Task, Project, WorkerTelemetry, ProviderStatus, FileTreeItem } from '@/lib/jarvis/types';
 import type { PcTelemetrySnapshot } from '@/lib/jarvis/pc-bridge';
+import { detectPcLaunchIntent } from '@/lib/jarvis/pc-intent';
 
 type WorkspaceSubTab = 'tasks' | 'diff' | 'tests' | 'security';
 type ThemeAccent = 'violet' | 'midnight';
@@ -474,15 +475,13 @@ export default function JarvisAgentWorkspace() {
     const resolvedTitle = directiveTitle.trim() || directiveDescription.trim().slice(0, 72);
     if (!resolvedTitle || !selectedProjectId) return;
 
-    const fullText = `${resolvedTitle} ${directiveDescription}`.trim();
-    const looksLikeAppOrAntigravityLaunch =
-      selectedTaskType === 'pc_action' ||
-      (/^(tolong\s+)?(coba\s+)?(mohon\s+)?(buka|bukakan|jalankan|nyalakan|open|launch|start)\b/i.test(resolvedTitle) &&
-        !/\b(file|code|bug|error|audit)\b/i.test(resolvedTitle)) ||
-      (/\b(antigravity|aplikasi)\b/i.test(fullText) && /\b(buka|bukakan|jalankan|open|launch|start)\b/i.test(fullText));
+    const looksLikeAppOrAntigravityLaunch = detectPcLaunchIntent(
+      resolvedTitle,
+      directiveDescription,
+      selectedTaskType
+    );
 
-    const effectiveTaskType: Task['type'] =
-      looksLikeAppOrAntigravityLaunch && selectedTaskType === 'code_read' ? 'pc_action' : selectedTaskType;
+    const effectiveTaskType: Task['type'] = looksLikeAppOrAntigravityLaunch ? 'pc_action' : selectedTaskType;
     const effectiveWorkerId =
       effectiveTaskType === 'pc_action' || /^[a-zA-Z]:[/\\]/.test(selectedProjectId)
         ? 'pc_worker_local'

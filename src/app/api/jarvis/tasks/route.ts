@@ -5,6 +5,8 @@ import { TaskStore } from '@/lib/jarvis/task-store';
 import { WorkerRegistry } from '@/lib/jarvis/worker-registry';
 import { JarvisTask, TaskStatus } from '@/lib/jarvis/types';
 import { getAuthenticatedUser } from '@/lib/jarvis/auth-helper';
+import { detectPcLaunchIntent } from '@/lib/jarvis/pc-intent';
+import { PcBridgeStore } from '@/lib/jarvis/pc-bridge';
 
 function isRegisteredWorkspace(targetRoot: string): boolean {
   try {
@@ -70,10 +72,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const workspaceRoot = body.scope.workspaceRoot;
+    const autoPcAction = detectPcLaunchIntent(body.title, body.description, body.type);
+    const effectiveType: JarvisTask['type'] = autoPcAction ? 'pc_action' : body.type;
+
+    let workspaceRoot: string = body.scope.workspaceRoot;
+    let workerTarget: string = body.workerId || 'pc_worker_local';
+
+    if (effectiveType === 'pc_action') {
+      workerTarget = workerTarget.startsWith('wkr_windows') ? workerTarget : 'pc_worker_local';
+      if (!/^[a-zA-Z]:[/\\]/.test(workspaceRoot.trim())) {
+        workspaceRoot = PcBridgeStore.getTelemetry()?.quickRoots?.[0]?.path || 'D:\\Danvers';
+      }
+    }
+
     const isWindowsPath = /^[a-zA-Z]:[/\\]/.test(workspaceRoot);
     const isLinuxPath = workspaceRoot.startsWith('/');
-    const workerTarget = body.workerId || 'pc_worker_local';
 
     // 1. Verify workspace is recognized in trusted registry
     if (!isRegisteredWorkspace(workspaceRoot)) {
@@ -119,12 +132,12 @@ export async function POST(req: NextRequest) {
     const newTask: Omit<JarvisTask, 'id' | 'status' | 'createdAt' | 'updatedAt' | 'attempts' | 'logs'> & { userId?: string } = {
       title: body.title,
       description: body.description || '',
-      type: body.type,
+      type: effectiveType,
       permissionLevel: body.permissionLevel || 1,
       scope: {
-        workspaceRoot: body.scope.workspaceRoot,
+        workspaceRoot,
         allowedPaths: body.scope.allowedPaths || [],
-        readOnly: body.scope.readOnly ?? false
+        readOnly: effectiveType === 'pc_action' ? false : (body.scope.readOnly ?? false)
       },
       maxAttempts: body.maxAttempts || 3,
       workerId: workerTarget,

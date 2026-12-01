@@ -11,7 +11,7 @@ export interface PcDriveInfo {
 export interface PcInstalledApp {
   id: string;
   name: string;
-  kind: 'exe' | 'lnk' | 'builtin';
+  kind: 'exe' | 'lnk' | 'builtin' | 'appsfolder';
   targetPath: string;
   category?: string;
 }
