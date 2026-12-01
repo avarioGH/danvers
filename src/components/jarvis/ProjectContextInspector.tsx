@@ -1,103 +1,132 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
-  FolderGit2,
+  Folder,
+  FolderOpen,
   GitBranch,
   Monitor,
   Laptop,
   Server,
   AlertTriangle,
   Cpu,
-  Edit2,
-  FileText,
-  FileCode2,
-  Clock,
-  ChevronRight,
-  ListTodo,
   Activity,
-  CheckCircle2,
-  Radio,
   Copy,
-  Check
+  Check,
+  PanelRightClose,
+  ChevronUp,
+  ChevronDown,
+  Info
 } from 'lucide-react';
-import { Project, Task, WorkerTelemetry } from '@/lib/jarvis/types';
+import { Project, Task, WorkerTelemetry, FileTreeItem } from '@/lib/jarvis/types';
 
 interface ProjectContextInspectorProps {
   activeProject?: Project | null;
   selectedTask?: Task | null;
   workers: WorkerTelemetry[];
+  tasks?: Task[];
+  fileTree?: FileTreeItem[];
+  loadingFiles?: boolean;
+  selectedFilePath?: string | null;
   selectedModel: string;
   onClose: () => void;
-  recentFiles?: { name: string; path: string; ext: string; time: string }[];
-  onSelectFile?: (file: string) => void;
+  onSelectFile?: (relativePath: string) => void;
+  onSelectTask?: (taskId: string) => void;
   onViewAllFiles?: () => void;
   onViewAllActivity?: () => void;
-  activities?: { id: string; type: 'task' | 'worker' | 'file' | 'project'; title: string; subtitle: string; time: string }[];
+}
+
+function formatBytes(bytes?: number): string {
+  if (bytes === undefined || bytes === null) return '';
+  if (bytes < 1024) return `${Math.max(1, Math.round(bytes))} B`;
+  const kb = bytes / 1024;
+  return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`;
+}
+
+function getExtBadge(ext?: string, name?: string): { label: string; style: string } {
+  const cleanExt = (ext || '').replace(/^\./, '').toLowerCase() || (name?.split('.').pop()?.toLowerCase() ?? '');
+  if (cleanExt === 'js' || cleanExt === 'mjs' || cleanExt === 'cjs') {
+    return { label: 'JS', style: 'bg-amber-500/15 text-amber-300 border-amber-500/35' };
+  }
+  if (cleanExt === 'ts' || cleanExt === 'tsx') {
+    return { label: 'TS', style: 'bg-sky-500/15 text-sky-300 border-sky-500/35' };
+  }
+  if (cleanExt === 'json') {
+    return { label: '{}', style: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' };
+  }
+  if (cleanExt === 'md' || cleanExt === 'mdx') {
+    return { label: 'M↓', style: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+  }
+  if (cleanExt === 'html' || cleanExt === 'css') {
+    return { label: '</>', style: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35' };
+  }
+  return { label: '•', style: 'bg-[#1D2452] text-[#A5B4FC] border-[#323C7A]' };
+}
+
+function formatRelativeTime(iso?: string): string {
+  if (!iso) return '—';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return new Date(iso).toLocaleDateString();
 }
 
 export const ProjectContextInspector: React.FC<ProjectContextInspectorProps> = ({
   activeProject,
   selectedTask,
   workers,
+  tasks = [],
+  fileTree = [],
+  loadingFiles = false,
+  selectedFilePath,
   selectedModel,
   onClose,
-  recentFiles = [
-    { name: 'validator.js', path: 'src/utils', ext: 'JS', time: '2m ago' },
-    { name: 'validator.test.js', path: 'tests', ext: 'JS', time: '5m ago' },
-    { name: 'package.json', path: '/', ext: '{}', time: '1h ago' },
-    { name: 'README.md', path: '/', ext: 'M+', time: '1h ago' },
-    { name: 'index.js', path: 'src', ext: 'JS', time: '2h ago' }
-  ],
   onSelectFile,
+  onSelectTask,
   onViewAllFiles,
-  onViewAllActivity,
-  activities = [
-    { id: '1', type: 'task', title: 'Task queued', subtitle: 'Improve validator.js email validation', time: '12:44 PM' },
-    { id: '2', type: 'worker', title: 'Worker heartbeat', subtitle: 'Windows PC online', time: '12:43 PM' },
-    { id: '3', type: 'file', title: 'File accessed', subtitle: 'validator.js', time: '12:41 PM' },
-    { id: '4', type: 'project', title: 'Project opened', subtitle: 'Disposable E2E Test Project', time: '12:40 PM' }
-  ]
+  onViewAllActivity
 }) => {
   const [copiedPath, setCopiedPath] = useState(false);
+  const [metadataCollapsed, setMetadataCollapsed] = useState(false);
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
 
-  // 1. Resolve canonical workspace root path (no hardcoding)
+  // 1. Canonical workspace path resolution (never hardcode platform)
   const canonicalPath = selectedTask?.scope?.workspaceRoot || activeProject?.rootPath || '';
-  const isWindowsPath = /^[a-zA-Z]:\\/.test(canonicalPath);
+  const isWindowsPath = /^[a-zA-Z]:[/\\]/.test(canonicalPath);
   const isLinuxPath = canonicalPath.startsWith('/');
 
-  // 2. Resolve assigned worker and target telemetry
+  // 2. Dynamic target worker telemetry & routing conflict detection
   const assignedWorkerId = selectedTask?.workerId;
   const assignedWorker = assignedWorkerId
     ? workers.find(w => w.id === assignedWorkerId) || null
     : null;
 
-  // Derive target label, icon, and status dynamically
   let targetLabel = 'Unassigned';
-  let targetIcon = Monitor;
-  let targetStatusText = 'No worker assigned';
-  let targetStatusColor = 'text-[#627D98]';
-  let targetBorderColor = 'border-[#1E385C]';
+  let TargetIcon = Monitor;
+  let targetStatusText = 'No worker';
+  let targetStatusColor = 'text-[#7E88B8]';
+  let targetBorderColor = 'border-[#252D5C]';
   let isRoutingConflict = false;
 
   if (assignedWorkerId) {
     if (assignedWorker) {
-      const isWinWorker = assignedWorker.name.toLowerCase().includes('windows') || assignedWorker.id.includes('win');
-      targetIcon = isWinWorker ? Laptop : Server;
+      const isWinWorker =
+        assignedWorker.name.toLowerCase().includes('windows') ||
+        assignedWorker.id.toLowerCase().includes('win');
+      TargetIcon = isWinWorker ? Laptop : Server;
       targetLabel = assignedWorker.name || assignedWorker.id;
 
-      // Check for path routing conflict: Windows path on Linux worker or Linux path on Windows worker
       if ((isWindowsPath && !isWinWorker) || (isLinuxPath && isWinWorker)) {
         isRoutingConflict = true;
         targetStatusText = 'Routing Conflict';
         targetStatusColor = 'text-amber-400';
-        targetBorderColor = 'border-amber-600/50';
+        targetBorderColor = 'border-amber-500/50';
       } else {
-        // Evaluate actual connectivity
         const hbAge = assignedWorker.lastHeartbeat
           ? Date.now() - new Date(assignedWorker.lastHeartbeat).getTime()
           : Infinity;
         if (assignedWorker.status === 'revoked') {
           targetStatusText = 'Revoked';
-          targetStatusColor = 'text-red-400';
+          targetStatusColor = 'text-rose-400';
         } else if (hbAge <= 60000) {
           targetStatusText = 'Online';
           targetStatusColor = 'text-emerald-400';
@@ -106,262 +135,404 @@ export const ProjectContextInspector: React.FC<ProjectContextInspectorProps> = (
           targetStatusColor = 'text-amber-400';
         } else {
           targetStatusText = 'Offline';
-          targetStatusColor = 'text-neutral-400';
+          targetStatusColor = 'text-[#7E88B8]';
+        }
+      }
+    } else if (assignedWorkerId === 'pc_worker_local' || assignedWorkerId === 'vps_worker_remote') {
+      const isWinAlias = assignedWorkerId === 'pc_worker_local';
+      TargetIcon = isWinAlias ? Laptop : Server;
+      targetLabel = isWinAlias ? 'Windows Local Worker' : 'Linux VPS (Cloud Node)';
+      if ((isWindowsPath && !isWinAlias) || (isLinuxPath && isWinAlias)) {
+        isRoutingConflict = true;
+        targetStatusText = 'Routing Conflict';
+        targetStatusColor = 'text-amber-400';
+        targetBorderColor = 'border-amber-500/50';
+      } else {
+        const matchingWorker = workers.find(w =>
+          isWinAlias
+            ? w.status === 'active' && w.name.toLowerCase().includes('windows')
+            : w.status === 'active' && (w.name.toLowerCase().includes('vps') || w.name.toLowerCase().includes('linux'))
+        );
+        const hbAge = matchingWorker?.lastHeartbeat
+          ? Date.now() - new Date(matchingWorker.lastHeartbeat).getTime()
+          : Infinity;
+        if (matchingWorker && hbAge <= 60000) {
+          targetStatusText = 'Online';
+          targetStatusColor = 'text-emerald-400';
+        } else if (!isWinAlias) {
+          targetStatusText = 'Ready';
+          targetStatusColor = 'text-emerald-400';
+        } else {
+          targetStatusText = 'Offline';
+          targetStatusColor = 'text-rose-400';
         }
       }
     } else {
-      // Worker ID was specified on task but worker record not found
-      targetLabel = `Worker ${assignedWorkerId.slice(0, 12)}...`;
-      targetIcon = isWindowsPath ? Laptop : Server;
-      targetStatusText = 'Unknown Worker';
-      targetStatusColor = 'text-neutral-400';
+      targetLabel = `Worker ${assignedWorkerId.slice(0, 12)}`;
+      TargetIcon = isWindowsPath ? Laptop : Server;
+      targetStatusText = 'Unknown';
+      targetStatusColor = 'text-[#7E88B8]';
     }
   } else if (canonicalPath) {
-    // No task or task unassigned: derive expected platform from project canonical root
     if (isWindowsPath) {
-      targetIcon = Laptop;
+      TargetIcon = Laptop;
       targetLabel = 'Windows Local Worker';
-      // Find latest active Windows worker to show its actual status
-      const winWorkers = workers.filter(w => w.status === 'active' && w.name.toLowerCase().includes('windows'));
-      const activeWinWorker = winWorkers.sort((a, b) => {
-        const tA = a.lastHeartbeat ? new Date(a.lastHeartbeat).getTime() : 0;
-        const tB = b.lastHeartbeat ? new Date(b.lastHeartbeat).getTime() : 0;
-        return tB - tA;
-      })[0];
-      const hbAge = activeWinWorker?.lastHeartbeat ? Date.now() - new Date(activeWinWorker.lastHeartbeat).getTime() : Infinity;
-      if (activeWinWorker && hbAge <= 60000) {
+      const winWorkers = workers
+        .filter(w => w.status === 'active' && w.name.toLowerCase().includes('windows'))
+        .sort((a, b) => new Date(b.lastHeartbeat || 0).getTime() - new Date(a.lastHeartbeat || 0).getTime());
+      const hbAge = winWorkers[0]?.lastHeartbeat
+        ? Date.now() - new Date(winWorkers[0].lastHeartbeat).getTime()
+        : Infinity;
+      if (winWorkers[0] && hbAge <= 60000) {
         targetStatusText = 'Online';
         targetStatusColor = 'text-emerald-400';
       } else {
         targetStatusText = 'Offline';
-        targetStatusColor = 'text-neutral-400';
+        targetStatusColor = 'text-rose-400';
       }
     } else if (isLinuxPath) {
-      targetIcon = Server;
-      targetLabel = 'Contabo Linux VPS';
-      const linuxWorkers = workers.filter(w => w.status === 'active' && (w.name.toLowerCase().includes('vps') || w.name.toLowerCase().includes('linux')));
-      const activeLnxWorker = linuxWorkers[0];
-      const hbAge = activeLnxWorker?.lastHeartbeat ? Date.now() - new Date(activeLnxWorker.lastHeartbeat).getTime() : Infinity;
-      if (activeLnxWorker && hbAge <= 60000) {
-        targetStatusText = 'Online';
-        targetStatusColor = 'text-emerald-400';
-      } else {
-        targetStatusText = 'Offline';
-        targetStatusColor = 'text-neutral-400';
-      }
-    } else {
-      targetIcon = Monitor;
-      targetLabel = 'Unassigned';
-      targetStatusText = 'No workspace path';
-      targetStatusColor = 'text-neutral-500';
+      TargetIcon = Server;
+      targetLabel = 'Linux VPS (Control Core)';
+      targetStatusText = 'Online';
+      targetStatusColor = 'text-emerald-400';
     }
   }
 
-  const handleCopyPath = () => {
+  const handleCopyPath = async () => {
     if (!canonicalPath) return;
-    navigator.clipboard.writeText(canonicalPath);
-    setCopiedPath(true);
-    setTimeout(() => setCopiedPath(false), 2000);
+    try {
+      await navigator.clipboard.writeText(canonicalPath);
+      setCopiedPath(true);
+      setTimeout(() => setCopiedPath(false), 2000);
+    } catch {
+      setCopiedPath(false);
+    }
   };
 
-  const TargetIcon = targetIcon;
+  // Real flattened/nested preview items from real fileTree
+  const visibleTreeItems = useMemo(() => {
+    const out: Array<{ item: FileTreeItem; depth: number }> = [];
+    const walk = (nodes: FileTreeItem[], depth: number) => {
+      for (const n of nodes) {
+        if (out.length >= 28) break;
+        out.push({ item: n, depth });
+        if (n.isDirectory && expandedDirs[n.relativePath] && n.children) {
+          walk(n.children, depth + 1);
+        }
+      }
+    };
+    walk(fileTree, 0);
+    return out;
+  }, [fileTree, expandedDirs]);
+
+  // Real recent activity feed built from live tasks + workers
+  const realActivities = useMemo(() => {
+    const events: Array<{
+      id: string;
+      title: string;
+      subtitle: string;
+      meta: string;
+      tone: 'indigo' | 'emerald' | 'amber' | 'rose';
+      taskId?: string;
+    }> = [];
+
+    for (const t of tasks.slice(0, 4)) {
+      const tone =
+        t.status === 'succeeded'
+          ? 'emerald'
+          : t.status === 'failed'
+          ? 'rose'
+          : t.status === 'awaiting_approval'
+          ? 'amber'
+          : 'indigo';
+      events.push({
+        id: `act_${t.id}`,
+        title: t.title,
+        subtitle: `${t.status.replace('_', ' ')} • ${t.type}`,
+        meta: formatRelativeTime(t.updatedAt || t.createdAt),
+        tone,
+        taskId: t.id
+      });
+    }
+
+    for (const w of workers.slice(0, 2)) {
+      const hbAge = w.lastHeartbeat ? Date.now() - new Date(w.lastHeartbeat).getTime() : Infinity;
+      events.push({
+        id: `act_wkr_${w.id}`,
+        title: w.name,
+        subtitle: hbAge <= 60000 ? 'Worker heartbeat active' : 'Worker disconnected',
+        meta: formatRelativeTime(w.lastHeartbeat),
+        tone: hbAge <= 60000 ? 'emerald' : 'amber'
+      });
+    }
+
+    return events.slice(0, 5);
+  }, [tasks, workers]);
 
   return (
-    <aside className="w-[340px] min-w-[340px] bg-[#070C16] border-l border-[#152338] flex flex-col h-full overflow-y-auto text-[#9FB3C8] select-none p-3 space-y-4">
-      {/* 1. Project Context Section */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-white font-semibold text-xs tracking-wide">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#38BDF8]" />
-            <span>Project context</span>
+    <aside className="w-[320px] xl:w-[344px] max-w-[88vw] shrink-0 bg-[#0D1028] border-l border-[#232954] flex flex-col h-full overflow-hidden text-[#CBD5E1] select-none">
+      {/* Header */}
+      <div className="h-14 px-4 border-b border-[#1E244D] flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white">
+          <div className="w-6 h-6 rounded-lg bg-[#232A63] border border-[#3E4A96] flex items-center justify-center text-[#818CF8]">
+            <Folder className="w-3.5 h-3.5" />
           </div>
-          <button
-            type="button"
-            className="flex items-center gap-1 text-[11px] text-[#627D98] hover:text-[#9FB3C8] transition px-2 py-0.5 rounded border border-[#172A45] bg-[#0B1526]"
-          >
-            <Edit2 className="w-2.5 h-2.5" />
-            <span>Edit</span>
-          </button>
+          <span>Project context</span>
         </div>
 
-        {/* Project Context Metadata Card */}
-        <div className="rounded-xl bg-[#0B1424] border border-[#162942] p-3 space-y-3 text-xs">
-          {/* Project Name */}
-          <div className="flex flex-col space-y-0.5">
-            <span className="text-[10px] text-[#627D98]">Project name</span>
-            <span className="font-semibold text-white truncate" title={activeProject?.name || 'Disposable E2E Test Project'}>
-              {activeProject?.name || 'Disposable E2E Test Project'}
-            </span>
-          </div>
-
-          {/* Workspace Path */}
-          <div className="flex flex-col space-y-0.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-[#627D98]">Workspace path</span>
-              {canonicalPath && (
-                <button
-                  type="button"
-                  onClick={handleCopyPath}
-                  className="flex items-center gap-1 text-[10px] text-[#38BDF8] hover:text-white transition font-mono"
-                  title="Copy canonical path"
-                >
-                  {copiedPath ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                  <span>{copiedPath ? 'Copied' : 'Copy'}</span>
-                </button>
-              )}
-            </div>
-            <div
-              className="text-[11px] font-mono text-[#CBD5E1] break-all select-all bg-[#070D18] p-1.5 rounded border border-[#142339] max-h-16 overflow-y-auto leading-relaxed"
-              title={canonicalPath || 'No workspace path registered'}
-            >
-              {canonicalPath || <span className="text-neutral-500 italic">No workspace path registered</span>}
-            </div>
-          </div>
-
-          {/* Git Branch */}
-          <div className="flex flex-col space-y-0.5">
-            <span className="text-[10px] text-[#627D98]">Git branch</span>
-            <div className="flex items-center gap-1.5 text-[#38BDF8] font-mono text-xs font-medium">
-              <GitBranch className="w-3.5 h-3.5" />
-              <span>{activeProject?.git?.branch || 'main'}</span>
-            </div>
-          </div>
-
-          {/* Target */}
-          <div className="flex flex-col space-y-0.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-[#627D98]">Target</span>
-              <span className={`text-[10px] font-mono font-medium ${targetStatusColor}`}>
-                {targetStatusText}
-              </span>
-            </div>
-            <div className={`flex items-center justify-between gap-1.5 text-white text-xs p-1.5 rounded bg-[#070D18] border ${targetBorderColor}`}>
-              <div className="flex items-center gap-2 min-w-0">
-                <TargetIcon className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
-                <span className="truncate font-sans">{targetLabel}</span>
-              </div>
-              {isRoutingConflict && (
-                <span title="The selected worker OS cannot access this workspace root" className="text-amber-400 shrink-0">
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Default Model */}
-          <div className="flex flex-col space-y-0.5">
-            <span className="text-[10px] text-[#627D98]">Default model</span>
-            <div className="flex items-center gap-1.5 text-white text-xs">
-              <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
-              <span className="truncate">{selectedModel || 'Qwen 2.5 Coder 3B'}</span>
-            </div>
-          </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setMetadataCollapsed(!metadataCollapsed)}
+            className="p-1.5 rounded-lg text-[#7E88B8] hover:text-white hover:bg-[#19204A] transition cursor-pointer"
+            title={metadataCollapsed ? 'Expand project info' : 'Collapse project info'}
+          >
+            {metadataCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-[#7E88B8] hover:text-white hover:bg-[#19204A] transition cursor-pointer"
+            title="Hide inspector panel"
+            aria-label="Close inspector"
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* 2. Recent Files Section */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-white font-semibold text-xs tracking-wide">
-            <FileCode2 className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Recent files</span>
+      {/* Scrollable Body */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        {/* Project Overview Box */}
+        <div className="rounded-xl bg-[#121638] border border-[#262E5E] p-3 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[13px] font-bold text-white truncate" title={activeProject?.name}>
+                {activeProject?.name || 'No project selected'}
+              </div>
+              <div
+                className="text-[11px] font-mono text-[#8B97C7] break-all leading-snug mt-0.5"
+                title={canonicalPath || 'No canonical path'}
+              >
+                {canonicalPath || 'No canonical workspace path'}
+              </div>
+            </div>
+            {canonicalPath && (
+              <button
+                type="button"
+                onClick={handleCopyPath}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1A204D] hover:bg-[#242C66] border border-[#323C7A] text-[11px] font-mono text-[#C4B5FD] shrink-0 transition cursor-pointer"
+                title="Copy exact canonical path"
+              >
+                {copiedPath ? (
+                  <>
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span className="text-emerald-400">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onViewAllFiles}
-            className="text-[11px] text-[#38BDF8] hover:text-[#7DD3FC] transition font-medium"
-          >
-            View all
-          </button>
-        </div>
 
-        <div className="space-y-1">
-          {recentFiles.map((file, idx) => (
-            <div
-              key={idx}
-              onClick={() => onSelectFile && onSelectFile(file.name)}
-              className="flex items-center justify-between p-2 rounded-xl bg-[#091222] hover:bg-[#0E1D33] border border-[#14263F] hover:border-[#1E3A63] transition cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {/* File extension badge */}
-                <div
-                  className={`w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${
-                    file.ext === 'JS'
-                      ? 'bg-[#EAB308]/20 text-[#FACC15] border border-[#CA8A04]/40'
-                      : file.ext === '{}'
-                      ? 'bg-[#3B82F6]/20 text-[#60A5FA] border border-[#2563EB]/40'
-                      : 'bg-[#A855F7]/20 text-[#C084FC] border border-[#9333EA]/40'
-                  }`}
-                >
-                  {file.ext}
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-white truncate font-sans">
-                    {file.name}
+          {!metadataCollapsed && (
+            <div className="space-y-2 pt-2 border-t border-[#212854] text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[#A5B4FC] font-mono min-w-0">
+                  <GitBranch className="w-3.5 h-3.5 text-[#818CF8] shrink-0" />
+                  <span className="truncate">{activeProject?.git?.branch || 'main'}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded ${
+                      activeProject?.git?.clean === false
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-emerald-500/15 text-emerald-300'
+                    }`}
+                  >
+                    {activeProject?.git?.clean === false ? 'modified' : 'clean'}
                   </span>
-                  <span className="text-[10px] text-[#627D98] truncate font-mono">
-                    {file.path}
+                </div>
+
+                <div className="flex items-center gap-1 text-[#CBD5E1] font-mono text-[11px] truncate">
+                  <Cpu className="w-3 h-3 text-[#818CF8] shrink-0" />
+                  <span className="truncate max-w-[110px]">{selectedModel}</span>
+                </div>
+              </div>
+
+              {/* Target Node Row */}
+              <div
+                className={`flex items-center justify-between gap-2 p-2 rounded-lg bg-[#0D1028] border ${targetBorderColor}`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <TargetIcon className="w-3.5 h-3.5 text-[#818CF8] shrink-0" />
+                  <span className="text-xs font-medium text-white truncate">{targetLabel}</span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  {isRoutingConflict && (
+                    <span title="Worker OS cannot access this workspace OS path">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    </span>
+                  )}
+                  <span className={`text-[11px] font-mono font-semibold ${targetStatusColor}`}>
+                    {targetStatusText}
                   </span>
                 </div>
               </div>
-              <span className="text-[10px] text-[#486581] font-mono shrink-0 pl-1">
-                {file.time}
-              </span>
             </div>
-          ))}
+          )}
         </div>
-      </div>
 
-      {/* 3. Latest Activity Section */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2 text-white font-semibold text-xs tracking-wide">
-            <Activity className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span>Latest activity</span>
+        {/* Real Workspace Files & Folders List */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-xs font-semibold text-[#A5B4FC]">Workspace Files</span>
+            {onViewAllFiles && (
+              <button
+                type="button"
+                onClick={onViewAllFiles}
+                className="text-xs text-[#818CF8] hover:text-white transition font-medium cursor-pointer"
+              >
+                Open Explorer
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onViewAllActivity}
-            className="text-[11px] text-[#38BDF8] hover:text-[#7DD3FC] transition font-medium"
-          >
-            View all
-          </button>
+
+          <div className="space-y-1">
+            {loadingFiles ? (
+              <div className="py-6 text-center text-xs text-[#7E88B8] font-mono">
+                Loading project tree...
+              </div>
+            ) : visibleTreeItems.length === 0 ? (
+              <div className="py-6 px-3 rounded-xl bg-[#111536] border border-[#212854] text-center text-xs text-[#7E88B8]">
+                No files indexed in current workspace root.
+              </div>
+            ) : (
+              visibleTreeItems.map(({ item, depth }) => {
+                if (item.isDirectory) {
+                  const isOpen = Boolean(expandedDirs[item.relativePath]);
+                  return (
+                    <button
+                      key={item.relativePath}
+                      type="button"
+                      onClick={() =>
+                        setExpandedDirs(prev => ({
+                          ...prev,
+                          [item.relativePath]: !prev[item.relativePath]
+                        }))
+                      }
+                      style={{ paddingLeft: `${10 + depth * 12}px` }}
+                      className="w-full flex items-center justify-between pr-2.5 py-2 rounded-xl bg-[#121638]/70 hover:bg-[#192050] border border-transparent hover:border-[#2E3870] transition text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {isOpen ? (
+                          <FolderOpen className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                        ) : (
+                          <Folder className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                        )}
+                        <span className="text-[13px] font-medium text-[#E2E8F0] truncate">
+                          {item.name}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-mono text-[#6772A4] shrink-0">
+                        {item.children ? `${item.children.length}` : ''}
+                      </span>
+                    </button>
+                  );
+                }
+
+                const badge = getExtBadge(item.extension, item.name);
+                const isSelected = selectedFilePath === item.relativePath;
+
+                return (
+                  <button
+                    key={item.relativePath}
+                    type="button"
+                    onClick={() => onSelectFile && onSelectFile(item.relativePath)}
+                    style={{ paddingLeft: `${10 + depth * 12}px` }}
+                    className={`w-full flex items-center justify-between pr-2.5 py-2 rounded-xl border transition text-left cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#212863] border-[#6366F1] text-white'
+                        : 'bg-[#121638]/70 hover:bg-[#192050] border-transparent hover:border-[#2E3870] text-[#E2E8F0]'
+                    }`}
+                    title={item.relativePath}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-md border flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${badge.style}`}
+                      >
+                        {badge.label}
+                      </span>
+                      <span className="text-[13px] font-medium truncate">{item.name}</span>
+                    </div>
+                    <span className="text-[11px] font-mono text-[#7E88B8] shrink-0 pl-2">
+                      {formatBytes(item.sizeBytes)}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
 
-        <div className="space-y-1">
-          {activities.map(act => (
-            <div
-              key={act.id}
-              className="flex items-center justify-between p-2 rounded-xl bg-[#091222] border border-[#14263F]"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
+        {/* Real Activity Stream */}
+        <div className="space-y-2 pt-2 border-t border-[#1E244D]">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#A5B4FC]">
+              <Activity className="w-3.5 h-3.5 text-[#818CF8]" />
+              <span>Latest activity</span>
+            </div>
+            {onViewAllActivity && (
+              <button
+                type="button"
+                onClick={onViewAllActivity}
+                className="text-xs text-[#818CF8] hover:text-white transition font-medium cursor-pointer"
+              >
+                View all
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            {realActivities.length === 0 ? (
+              <div className="py-4 text-center text-xs text-[#7E88B8]">No recent activity recorded.</div>
+            ) : (
+              realActivities.map(act => (
                 <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                    act.type === 'task'
-                      ? 'bg-[#8B5CF6]/20 text-[#A78BFA]'
-                      : act.type === 'worker'
-                      ? 'bg-[#10B981]/20 text-[#34D399]'
-                      : act.type === 'file'
-                      ? 'bg-[#3B82F6]/20 text-[#60A5FA]'
-                      : 'bg-[#06B6D4]/20 text-[#22D3EE]'
+                  key={act.id}
+                  onClick={() => act.taskId && onSelectTask && onSelectTask(act.taskId)}
+                  className={`flex items-center justify-between p-2 rounded-xl bg-[#121638]/70 border border-[#222954] ${
+                    act.taskId ? 'hover:bg-[#192050] cursor-pointer transition' : ''
                   }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-white truncate">
-                    {act.title}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                        act.tone === 'emerald'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : act.tone === 'amber'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : act.tone === 'rose'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : 'bg-indigo-500/20 text-indigo-300'
+                      }`}
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-medium text-white truncate">{act.title}</span>
+                      <span className="text-[11px] text-[#7E88B8] truncate">{act.subtitle}</span>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-mono text-[#7E88B8] shrink-0 pl-2">
+                    {act.meta}
                   </span>
-                  <span className="text-[10px] text-[#627D98] truncate">
-                    {act.subtitle}
-                  </span>
                 </div>
-              </div>
-              <span className="text-[10px] text-[#486581] font-mono shrink-0 pl-1">
-                {act.time}
-              </span>
-            </div>
-          ))}
+              ))
+            )}
+          </div>
         </div>
       </div>
     </aside>

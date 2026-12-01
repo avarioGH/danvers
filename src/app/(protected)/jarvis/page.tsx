@@ -1,21 +1,47 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  Terminal, ShieldAlert, Cpu, ListTodo, FolderGit2,
-  Play, RefreshCw, CheckCircle2, XCircle, AlertTriangle,
-  Clock, ArrowUpRight, Check, X, Server, Layers, GitBranch,
-  FileCode2, CheckCircle, Ban, Filter, Search, ChevronRight,
-  Maximize2, Minimize2, PanelLeftClose, PanelLeft, PanelRightClose,
-  PanelRight, FileText, Activity, AlertCircle, Copy, Laptop,
-  HelpCircle, Eye, GitCommit, UserCheck, ShieldCheck, FolderPlus,
-  Trash2, ChevronDown, File, Menu, ArrowLeft
+  Terminal,
+  ShieldAlert,
+  Cpu,
+  ListTodo,
+  FolderGit2,
+  Play,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Check,
+  X,
+  Server,
+  GitBranch,
+  FileCode2,
+  Search,
+  ChevronRight,
+  PanelRightClose,
+  PanelRight,
+  Activity,
+  Copy,
+  ShieldCheck,
+  FolderPlus,
+  Trash2,
+  Menu,
+  ArrowLeft,
+  Home,
+  Moon,
+  Sparkles,
+  Bell,
+  GitCommit,
+  FlaskConical,
+  RotateCcw,
+  Ban,
+  Loader2
 } from 'lucide-react';
 import Link from 'next/link';
 
-// Custom Refactored Modular Components
-import { WorkerStatusBadge, getWorkerState } from '@/components/jarvis/WorkerStatusBadge';
-import { SidebarNavigation } from '@/components/jarvis/SidebarNavigation';
+import { getWorkerState } from '@/components/jarvis/WorkerStatusBadge';
+import { SidebarNavigation, JarvisNavTab } from '@/components/jarvis/SidebarNavigation';
 import { DirectiveComposer } from '@/components/jarvis/DirectiveComposer';
 import { TaskLifecycle } from '@/components/jarvis/TaskLifecycle';
 import { ExecutionLogPanel } from '@/components/jarvis/ExecutionLogPanel';
@@ -23,19 +49,27 @@ import { ProjectContextInspector } from '@/components/jarvis/ProjectContextInspe
 import { ResponsiveNavigationDrawer } from '@/components/jarvis/ResponsiveNavigationDrawer';
 import { Task, Project, WorkerTelemetry, ProviderStatus, FileTreeItem } from '@/lib/jarvis/types';
 
+type WorkspaceSubTab = 'tasks' | 'diff' | 'tests' | 'security';
+type ThemeAccent = 'violet' | 'midnight';
+
 export default function JarvisAgentWorkspace() {
   // Navigation & Panel States
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(false); // Initially false; opened dynamically on desktop mount
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeNav, setActiveNav] = useState<JarvisNavTab>('workspace');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceSubTab>('tasks');
 
-  // Auto-open inspector by default on desktop viewports (>= 768px), keep closed on mobile
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 768) {
-      setInspectorOpen(true);
-    }
-  }, []);
-  const [activeNav, setActiveNav] = useState<'workspace' | 'files' | 'tasks' | 'approvals' | 'workers' | 'projects' | 'ops'>('workspace');
+  // Theme & Popover Controls
+  const [themeMode, setThemeMode] = useState<ThemeAccent>('violet');
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [showFilePickerModal, setShowFilePickerModal] = useState(false);
+  const [filePickerQuery, setFilePickerQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Ops / Security Data
   const [opsData, setOpsData] = useState<any>(null);
   const [loadingOps, setLoadingOps] = useState(false);
 
@@ -45,7 +79,6 @@ export default function JarvisAgentWorkspace() {
   const [workers, setWorkers] = useState<WorkerTelemetry[]>([]);
   const [providers, setProviders] = useState<ProviderStatus | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
 
   // Active Task & Selection
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
@@ -63,8 +96,9 @@ export default function JarvisAgentWorkspace() {
   // Action States
   const [analyzingTaskId, setAnalyzingTaskId] = useState<string | null>(null);
   const [resolvingApprovalId, setResolvingApprovalId] = useState<string | null>(null);
+  const [mutatingTaskId, setMutatingTaskId] = useState<string | null>(null);
 
-  // Filter & Search in Tasks List
+  // Filter & Search in Directives Pipeline
   const [taskFilterStatus, setTaskFilterStatus] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -74,11 +108,48 @@ export default function JarvisAgentWorkspace() {
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [loadingFiles, setLoadingFiles] = useState(false);
 
-  // Workspace Modal / Registration
+  // Workspace Registration Modal
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectPath, setNewProjectPath] = useState('');
   const [newProjectDesc, setNewProjectDesc] = useState('');
+
+  // Auto-open inspector on desktop mount + load saved theme
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth >= 1024) {
+        setInspectorOpen(true);
+      }
+      const savedTheme = window.localStorage.getItem('jarvis_theme_mode');
+      if (savedTheme === 'midnight' || savedTheme === 'violet') {
+        setThemeMode(savedTheme);
+      }
+    }
+  }, []);
+
+  // Ctrl+K Global Search shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchFocused(true);
+      } else if (e.key === 'Escape') {
+        setSearchFocused(false);
+        setNotificationsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const toggleThemeMode = () => {
+    const next: ThemeAccent = themeMode === 'violet' ? 'midnight' : 'violet';
+    setThemeMode(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('jarvis_theme_mode', next);
+    }
+  };
 
   // Fetch telemetry & state from backend
   const fetchTelemetry = async () => {
@@ -95,18 +166,14 @@ export default function JarvisAgentWorkspace() {
         const d = await resTasks.json();
         const incomingTasks: Task[] = d.tasks || [];
         setTasks(incomingTasks);
-        if (!selectedTaskId && incomingTasks.length > 0) {
-          setSelectedTaskId(incomingTasks[0].id);
-        }
+        setSelectedTaskId(prev => prev || (incomingTasks[0]?.id ?? null));
       }
 
       if (resProjects.ok) {
         const d = await resProjects.json();
         const incomingProjects: Project[] = d.projects || [];
         setProjects(incomingProjects);
-        if (incomingProjects.length > 0 && !selectedProjectId) {
-          setSelectedProjectId(incomingProjects[0].rootPath);
-        }
+        setSelectedProjectId(prev => prev || (incomingProjects[0]?.rootPath ?? ''));
       }
 
       if (resModels.ok) {
@@ -118,12 +185,25 @@ export default function JarvisAgentWorkspace() {
         const d = await resWorkers.json();
         setWorkers(d.workers || []);
       }
-
-      setLastRefreshedAt(new Date());
     } catch (err) {
       console.error('Failed to sync Jarvis workspace data:', err);
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const fetchOpsDiagnostics = async () => {
+    setLoadingOps(true);
+    try {
+      const res = await fetch('/api/jarvis/ops');
+      if (res.ok) {
+        const d = await res.json();
+        setOpsData(d);
+      }
+    } catch (e) {
+      console.error('Ops fetch failed:', e);
+    } finally {
+      setLoadingOps(false);
     }
   };
 
@@ -133,7 +213,7 @@ export default function JarvisAgentWorkspace() {
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch file explorer tree when selected project changes
+  // Fetch file tree whenever selected project changes
   useEffect(() => {
     if (!selectedProjectId) return;
     setLoadingFiles(true);
@@ -149,10 +229,36 @@ export default function JarvisAgentWorkspace() {
       });
   }, [selectedProjectId]);
 
-  // Fetch file content when file is selected
-  const handleSelectFile = (relPath: string) => {
+  const activeProject = useMemo(() => {
+    return projects.find(p => p.rootPath === selectedProjectId) || projects[0] || null;
+  }, [projects, selectedProjectId]);
+
+  // Auto-align selected worker with active project OS to prevent routing conflicts
+  useEffect(() => {
+    const root = activeProject?.rootPath;
+    if (!root) return;
+    if (root.startsWith('/')) {
+      setSelectedWorkerId('vps_worker_remote');
+    } else if (/^[a-zA-Z]:[/\\]/.test(root)) {
+      setSelectedWorkerId('pc_worker_local');
+    }
+  }, [activeProject?.rootPath]);
+
+  // Auto-fetch Ops diagnostics when Security Scan tab or Ops page opens
+  useEffect(() => {
+    if ((activeNav === 'ops' || (activeNav === 'workspace' && workspaceTab === 'security')) && !opsData && !loadingOps) {
+      fetchOpsDiagnostics();
+    }
+  }, [activeNav, workspaceTab]);
+
+  // Select file & read content
+  const handleSelectFile = (relPath: string, openExplorer = false) => {
     setSelectedFilePath(relPath);
     setFileContent(null);
+    if (openExplorer) {
+      setActiveNav('files');
+    }
+    if (!selectedProjectId) return;
     fetch(`/api/jarvis/files?root=${encodeURIComponent(selectedProjectId)}&file=${encodeURIComponent(relPath)}`)
       .then(res => res.json())
       .then(data => {
@@ -169,32 +275,24 @@ export default function JarvisAgentWorkspace() {
     return tasks.find(t => t.id === selectedTaskId) || tasks[0] || null;
   }, [tasks, selectedTaskId]);
 
-  const activeProject = useMemo(() => {
-    return projects.find(p => p.rootPath === selectedProjectId) || projects[0] || null;
-  }, [projects, selectedProjectId]);
-
   const pendingApprovals = useMemo(() => {
     return tasks.filter(t => t.status === 'awaiting_approval' && t.approvalRequest?.status === 'pending');
   }, [tasks]);
 
-  // Identify Windows Local Worker and compute status
+  // Identify latest active Windows Local Worker
   const windowsWorker = useMemo(() => {
-    // 1. Filter only active, non-revoked workers matching windows
     const eligible = workers.filter(
       w => w.status === 'active' && w.name.toLowerCase().includes('windows')
     );
     if (eligible.length === 0) return null;
-
-    // 2. Select the worker with the most recent valid heartbeat
     return eligible.reduce((latest, current) => {
       const latestTime = latest.lastHeartbeat ? new Date(latest.lastHeartbeat).getTime() : 0;
       const currentTime = current.lastHeartbeat ? new Date(current.lastHeartbeat).getTime() : 0;
       if (currentTime > latestTime) return current;
       if (latestTime > currentTime) return latest;
-      // Fallback to registration time if heartbeats are identical
-      const regLatest = new Date(latest.registeredAt).getTime();
-      const regCurrent = new Date(current.registeredAt).getTime();
-      return regCurrent > regLatest ? current : latest;
+      return new Date(current.registeredAt).getTime() > new Date(latest.registeredAt).getTime()
+        ? current
+        : latest;
     });
   }, [workers]);
 
@@ -203,18 +301,59 @@ export default function JarvisAgentWorkspace() {
   }, [windowsWorker]);
 
   const onlineWorkersCount = useMemo(() => {
-    return workers.filter(w => {
-      const state = getWorkerState(w.status, w.lastHeartbeat, 60000);
-      return state.state === 'online';
-    }).length;
+    return workers.filter(w => getWorkerState(w.status, w.lastHeartbeat, 60000).state === 'online').length;
   }, [workers]);
 
   const localOllamaOnline = Boolean(providers?.local_ollama?.reachable);
 
-  // Submit directive
+  // Flattened files for Search & Project File Picker
+  const flattenedFiles = useMemo(() => {
+    const list: Array<{ name: string; relativePath: string; sizeBytes?: number; extension?: string }> = [];
+    const walk = (nodes: FileTreeItem[]) => {
+      for (const n of nodes) {
+        if (!n.isDirectory) {
+          list.push({
+            name: n.name,
+            relativePath: n.relativePath,
+            sizeBytes: n.sizeBytes,
+            extension: n.extension
+          });
+        }
+        if (n.children) walk(n.children);
+      }
+    };
+    walk(fileTree);
+    return list;
+  }, [fileTree]);
+
+  // Trigger real execution/analysis on backend
+  const handleTriggerAnalysis = async (taskId: string, modelOverride?: string) => {
+    setAnalyzingTaskId(taskId);
+    try {
+      const res = await fetch(`/api/jarvis/tasks/${taskId}/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelOverride || selectedModel })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        setSubmitFeedback({ type: 'error', text: err.error || 'Task execution failed.' });
+      } else {
+        setSubmitFeedback({ type: 'success', text: 'Directive executed successfully.' });
+      }
+      await fetchTelemetry();
+    } catch (err: unknown) {
+      setSubmitFeedback({ type: 'error', text: `Network error: ${(err as Error).message}` });
+    } finally {
+      setAnalyzingTaskId(null);
+    }
+  };
+
+  // Submit & immediately run directive
   const handleCreateDirective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!directiveTitle.trim() || !selectedProjectId) return;
+    const resolvedTitle = directiveTitle.trim() || directiveDescription.trim().slice(0, 72);
+    if (!resolvedTitle || !selectedProjectId) return;
 
     setIsSubmitting(true);
     setSubmitFeedback(null);
@@ -224,7 +363,7 @@ export default function JarvisAgentWorkspace() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: directiveTitle.trim(),
+          title: resolvedTitle,
           description: directiveDescription.trim(),
           type: selectedTaskType,
           permissionLevel: selectedTaskType === 'security_audit' ? 1 : selectedTaskType === 'code_edit' ? 2 : 1,
@@ -245,11 +384,12 @@ export default function JarvisAgentWorkspace() {
       const created = await res.json();
       setDirectiveTitle('');
       setDirectiveDescription('');
-      setSubmitFeedback({ type: 'success', text: 'Directive registered to persistent queue.' });
 
-      await fetchTelemetry();
       if (created.task?.id) {
         setSelectedTaskId(created.task.id);
+        setWorkspaceTab('tasks');
+        await fetchTelemetry();
+        await handleTriggerAnalysis(created.task.id, selectedModel);
       }
     } catch (err: unknown) {
       setSubmitFeedback({ type: 'error', text: (err as Error).message });
@@ -258,25 +398,48 @@ export default function JarvisAgentWorkspace() {
     }
   };
 
-  // Run analysis / execution
-  const handleTriggerAnalysis = async (taskId: string) => {
-    setAnalyzingTaskId(taskId);
+  const handleCancelTask = async (taskId: string) => {
+    setMutatingTaskId(taskId);
     try {
-      const res = await fetch(`/api/jarvis/tasks/${taskId}/analyze`, { method: 'POST' });
+      const res = await fetch(`/api/jarvis/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'cancelled', message: 'Cancelled by operator via Workspace UI' })
+      });
       if (!res.ok) {
         const err = await res.json();
-        alert(`Analysis Directive Failed: ${err.error}`);
-      } else {
-        await fetchTelemetry();
+        setSubmitFeedback({ type: 'error', text: err.error || 'Cancel failed.' });
       }
+      await fetchTelemetry();
     } catch (err: unknown) {
-      alert(`Network error: ${(err as Error).message}`);
+      setSubmitFeedback({ type: 'error', text: (err as Error).message });
     } finally {
-      setAnalyzingTaskId(null);
+      setMutatingTaskId(null);
     }
   };
 
-  // Resolve approval
+  const handleRetryTask = async (taskId: string) => {
+    setMutatingTaskId(taskId);
+    try {
+      const res = await fetch(`/api/jarvis/tasks/${taskId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'queued', message: 'Re-queued for retry by operator.' })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        setSubmitFeedback({ type: 'error', text: err.error || 'Retry transition failed.' });
+        return;
+      }
+      await fetchTelemetry();
+      await handleTriggerAnalysis(taskId, selectedModel);
+    } catch (err: unknown) {
+      setSubmitFeedback({ type: 'error', text: (err as Error).message });
+    } finally {
+      setMutatingTaskId(null);
+    }
+  };
+
   const handleResolveApproval = async (taskId: string, approved: boolean) => {
     setResolvingApprovalId(taskId);
     try {
@@ -292,18 +455,21 @@ export default function JarvisAgentWorkspace() {
 
       if (!res.ok) {
         const err = await res.json();
-        alert(`Approval Authorization Failed: ${err.error}`);
+        setSubmitFeedback({ type: 'error', text: `Approval Failed: ${err.error}` });
       } else {
+        setSubmitFeedback({
+          type: 'success',
+          text: approved ? 'Approval authorized and promoted.' : 'Approval rejected and task cancelled.'
+        });
         await fetchTelemetry();
       }
     } catch (err: unknown) {
-      alert(`Network error: ${(err as Error).message}`);
+      setSubmitFeedback({ type: 'error', text: `Network error: ${(err as Error).message}` });
     } finally {
       setResolvingApprovalId(null);
     }
   };
 
-  // Register New Workspace
   const handleAddProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProjectName.trim() || !newProjectPath.trim()) return;
@@ -337,7 +503,6 @@ export default function JarvisAgentWorkspace() {
     }
   };
 
-  // Delete Custom Workspace
   const handleDeleteProject = async (id: string) => {
     if (!confirm('Remove workspace from Jarvis? (Files on disk will remain untouched)')) return;
     try {
@@ -353,12 +518,25 @@ export default function JarvisAgentWorkspace() {
   const filteredTasks = useMemo(() => {
     return tasks.filter(t => {
       const matchesStatus = taskFilterStatus === 'all' || t.status === taskFilterStatus;
-      const matchesSearch = !searchQuery || t.title.toLowerCase().includes(searchQuery.toLowerCase()) || t.id.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch =
+        !searchQuery ||
+        t.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.id.toLowerCase().includes(searchQuery.toLowerCase());
       return matchesStatus && matchesSearch;
     });
   }, [tasks, taskFilterStatus, searchQuery]);
 
-  // Recursive tree component
+  // Search results for top header Search bar
+  const searchMatches = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return { files: [], tasks: [] };
+    return {
+      files: flattenedFiles.filter(f => f.relativePath.toLowerCase().includes(q)).slice(0, 5),
+      tasks: tasks.filter(t => t.title.toLowerCase().includes(q)).slice(0, 5)
+    };
+  }, [globalSearch, flattenedFiles, tasks]);
+
+  // Recursive file tree renderer
   const renderTree = (items: FileTreeItem[]) => {
     return (
       <div className="space-y-0.5 font-mono text-xs">
@@ -366,29 +544,30 @@ export default function JarvisAgentWorkspace() {
           <div key={item.relativePath}>
             {item.isDirectory ? (
               <details className="group">
-                <summary className="flex items-center gap-1.5 py-1 px-2 rounded hover:bg-neutral-800/40 cursor-pointer text-neutral-300">
-                  <ChevronRight className="w-3.5 h-3.5 text-neutral-500 group-open:rotate-90 transition-transform" />
-                  <FolderGit2 className="w-3.5 h-3.5 text-cyan-400" />
+                <summary className="flex items-center gap-1.5 py-1.5 px-2 rounded-lg hover:bg-[#19204A] cursor-pointer text-[#CBD5E1]">
+                  <ChevronRight className="w-3.5 h-3.5 text-[#7E88B8] group-open:rotate-90 transition-transform" />
+                  <FolderGit2 className="w-3.5 h-3.5 text-[#818CF8]" />
                   <span className="truncate">{item.name}</span>
                 </summary>
-                <div className="pl-4 border-l border-neutral-800/60 ml-2">
+                <div className="pl-4 border-l border-[#252D5C] ml-2">
                   {item.children && renderTree(item.children)}
                 </div>
               </details>
             ) : (
               <button
+                type="button"
                 onClick={() => handleSelectFile(item.relativePath)}
-                className={`w-full flex items-center justify-between py-1 px-2 rounded text-left transition ${
+                className={`w-full flex items-center justify-between py-1.5 px-2 rounded-lg text-left transition cursor-pointer ${
                   selectedFilePath === item.relativePath
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
-                    : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/40'
+                    ? 'bg-[#282F70] text-white border border-[#6366F1]/60'
+                    : 'text-[#9CA3D8] hover:text-white hover:bg-[#19204A]'
                 }`}
               >
                 <span className="flex items-center gap-1.5 truncate">
-                  <FileCode2 className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                  <FileCode2 className="w-3.5 h-3.5 text-[#7E88B8] shrink-0" />
                   <span className="truncate">{item.name}</span>
                 </span>
-                <span className="text-[10px] text-neutral-600 shrink-0">
+                <span className="text-[10px] text-[#6772A4] shrink-0">
                   {item.sizeBytes ? `${(item.sizeBytes / 1024).toFixed(1)}k` : ''}
                 </span>
               </button>
@@ -399,48 +578,61 @@ export default function JarvisAgentWorkspace() {
     );
   };
 
+  // Diff viewer text for selected task
+  const activeDiffText = selectedTask?.approvalRequest?.diffSnapshot || selectedTask?.result?.diff || '';
+
+  const rootBgClass =
+    themeMode === 'midnight'
+      ? 'bg-[#060914]'
+      : 'bg-[#090B1E]';
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#07090e] text-neutral-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
-      {/* MOBILE TOP BAR (visible on < md) */}
-      <div className="md:hidden fixed top-0 left-0 right-0 h-12 bg-[#090d18]/95 border-b border-neutral-800/80 px-3 flex items-center justify-between z-30 backdrop-blur-md">
-        <div className="flex items-center gap-2">
+    <div
+      className={`flex h-screen w-screen overflow-hidden ${rootBgClass} text-[#E2E8F0] font-sans antialiased selection:bg-[#6366F1]/30 selection:text-white`}
+    >
+      {/* MOBILE TOP BAR */}
+      <div className="md:hidden fixed top-0 left-0 right-0 h-12 bg-[#0D1028]/95 border-b border-[#232954] px-3 flex items-center justify-between z-30 backdrop-blur-md">
+        <div className="flex items-center gap-2 min-w-0">
           <button
+            type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800/60 transition"
+            className="p-1.5 rounded-lg text-[#A5B4FC] hover:text-white hover:bg-[#19204A] transition cursor-pointer"
             aria-label="Open Navigation"
           >
-            <Menu className="w-5 h-5 text-cyan-400" />
+            <Menu className="w-5 h-5" />
           </button>
-          <span className="font-semibold text-xs tracking-wider text-neutral-100 flex items-center gap-1.5">
+          <span className="font-bold text-xs tracking-wide text-white flex items-center gap-1.5 truncate">
             DANVERS JARVIS
-            <span className="text-[9px] px-1 py-0.2 rounded font-mono bg-cyan-950 text-cyan-400 border border-cyan-800/60 font-semibold">
-              v1.0
+            <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-[#2E2B6B] text-[#C4B5FD]">
+              v2.4
             </span>
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <Link
             href="/dashboard"
-            className="px-2 py-1 rounded text-[11px] font-mono text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 flex items-center gap-1"
+            className="px-2 py-1 rounded-lg text-[11px] font-mono text-[#CBD5E1] hover:text-white bg-[#151A3E] border border-[#2C356E] flex items-center gap-1"
           >
             <ArrowLeft className="w-3 h-3" /> OS
           </Link>
           <button
+            type="button"
             onClick={() => setInspectorOpen(!inspectorOpen)}
-            className={`p-1.5 rounded-lg transition ${
+            className={`p-1.5 rounded-lg transition cursor-pointer ${
               inspectorOpen
-                ? 'text-cyan-400 bg-cyan-950/40 border border-cyan-800/50'
-                : 'text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800'
+                ? 'text-white bg-[#5B54F1] border border-[#818CF8]'
+                : 'text-[#A5B4FC] hover:text-white bg-[#151A3E] border border-[#2C356E]'
             }`}
-            title="Toggle Inspector"
+            title="Toggle Project Context Inspector"
+            aria-label="Toggle Inspector"
           >
             <Activity className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* MOBILE DRAWER OVERLAY */}
+      {/* MOBILE NAVIGATION DRAWER */}
       <ResponsiveNavigationDrawer
         isOpen={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
@@ -454,9 +646,7 @@ export default function JarvisAgentWorkspace() {
         setSelectedProjectId={setSelectedProjectId}
       />
 
-      {/* =========================================================================
-          COLUMN A: LEFT SIDEBAR (DESKTOP)
-          ========================================================================= */}
+      {/* COLUMN A: LEFT SIDEBAR (DESKTOP) */}
       <SidebarNavigation
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
@@ -475,109 +665,227 @@ export default function JarvisAgentWorkspace() {
         vpsWorkerCount={onlineWorkersCount || 1}
       />
 
-      {/* =========================================================================
-          COLUMN B: MAIN WORKSPACE (DIRECTIVE COMPOSER, TASK PIPELINE, LOGS)
-          ========================================================================= */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#070C16] pt-12 md:pt-0">
-        {/* Top Breadcrumb & Status Bar */}
-        <header className="hidden md:flex h-12 border-b border-[#152338]/80 bg-[#070C16] px-6 items-center justify-between shrink-0">
+      {/* COLUMN B: CENTRAL AGENT WORKSPACE */}
+      <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden pt-12 md:pt-0">
+        {/* TOP NAVIGATION & SEARCH BAR */}
+        <header className="hidden md:flex h-14 border-b border-[#1E244D] bg-[#0B0E24]/80 px-5 lg:px-6 items-center justify-between shrink-0 gap-4 relative z-30">
           {/* Breadcrumb */}
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-[#627D98] hover:text-[#9FB3C8] transition cursor-pointer flex items-center gap-1.5">
+          <div className="flex items-center gap-2 text-[13px] min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveNav('workspace')}
+              className="text-[#8B97C7] hover:text-white transition cursor-pointer flex items-center gap-1.5 shrink-0"
+            >
+              <Home className="w-3.5 h-3.5 text-[#818CF8]" />
               <span>Workspace</span>
-            </span>
-            <span className="text-[#334E68]">/</span>
-            <span className="text-white font-medium truncate max-w-[280px]">
+            </button>
+            <span className="text-[#4F5A8E]">/</span>
+            <span className="text-white font-semibold truncate">
               {activeProject?.name || 'Disposable E2E Test Project'}
             </span>
           </div>
 
-          {/* Search bar & utility icons */}
-          <div className="flex items-center gap-3">
-            <div className="relative flex items-center">
-              <Search className="w-3.5 h-3.5 text-[#627D98] absolute left-3 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search files, tasks, or ask anything..."
-                className="w-72 bg-[#0B1526] hover:bg-[#0E1D33] focus:bg-[#0E1D33] border border-[#162A45] focus:border-[#228BE6] rounded-xl pl-9 pr-14 py-1.5 text-xs text-white placeholder-[#627D98] focus:outline-none transition font-sans"
-              />
-              <span className="text-[10px] font-mono text-[#486581] border border-[#162A45] px-1.5 py-0.2 rounded absolute right-2.5 pointer-events-none">
-                Ctrl K
-              </span>
+          {/* Search + Theme + Notifications + Inspector Toggle + Avatar */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            {/* Search Box with Dropdown */}
+            <div className="relative">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-[#7E88B8] absolute left-3 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={globalSearch}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={e => {
+                    setGlobalSearch(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  placeholder="Search files, tasks, or actions..."
+                  className="w-64 lg:w-80 bg-[#121638] hover:bg-[#161B44] focus:bg-[#161B44] border border-[#283166] focus:border-[#6D5DFB] rounded-xl pl-9 pr-14 py-1.5 text-xs text-white placeholder-[#7E88B8] focus:outline-none transition"
+                />
+                <span className="text-[10px] font-mono text-[#8B97C7] bg-[#1A204D] border border-[#2E3870] px-1.5 py-0.5 rounded absolute right-2 pointer-events-none">
+                  Ctrl + K
+                </span>
+              </div>
+
+              {searchFocused && globalSearch.trim().length > 0 && (
+                <div className="absolute right-0 top-full mt-2 w-96 rounded-xl bg-[#111536] border border-[#323C7A] shadow-2xl p-2 z-50 space-y-2 text-xs">
+                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-mono text-[#7E88B8]">
+                    <span>Search Results</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGlobalSearch('');
+                        setSearchFocused(false);
+                      }}
+                      className="hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  {searchMatches.files.length === 0 && searchMatches.tasks.length === 0 ? (
+                    <div className="py-4 text-center text-[#7E88B8]">No matching files or tasks.</div>
+                  ) : (
+                    <>
+                      {searchMatches.files.map(f => (
+                        <button
+                          key={f.relativePath}
+                          type="button"
+                          onClick={() => {
+                            handleSelectFile(f.relativePath, true);
+                            setSearchFocused(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[#1E2556] text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <FileCode2 className="w-3.5 h-3.5 text-[#818CF8]" />
+                            <span className="text-white truncate">{f.relativePath}</span>
+                          </span>
+                          <span className="text-[10px] font-mono text-[#7E88B8]">File</span>
+                        </button>
+                      ))}
+                      {searchMatches.tasks.map(t => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedTaskId(t.id);
+                            setActiveNav('workspace');
+                            setWorkspaceTab('tasks');
+                            setSearchFocused(false);
+                          }}
+                          className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-[#1E2556] text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <ListTodo className="w-3.5 h-3.5 text-[#C4B5FD]" />
+                            <span className="text-white truncate">{t.title}</span>
+                          </span>
+                          <span className="text-[10px] font-mono text-[#8B97C7]">{t.status}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
+            {/* Theme Accent Toggle */}
             <button
               type="button"
-              className="p-1.5 text-[#627D98] hover:text-white transition rounded-lg hover:bg-[#0F1E33]"
-              title="Toggle theme"
+              onClick={toggleThemeMode}
+              className="p-2 text-[#A5B4FC] hover:text-white transition rounded-xl bg-[#121638] hover:bg-[#1A204D] border border-[#262E5E] cursor-pointer"
+              title={`Theme: ${themeMode === 'violet' ? 'Cosmic Violet' : 'Midnight Blue'} (click to toggle)`}
+              aria-label="Toggle theme accent"
             >
-              <span className="text-xs">🌙</span>
+              {themeMode === 'violet' ? <Sparkles className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
 
+            {/* Notifications Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotificationsOpen(!notificationsOpen)}
+                className="p-2 text-[#A5B4FC] hover:text-white transition rounded-xl bg-[#121638] hover:bg-[#1A204D] border border-[#262E5E] relative cursor-pointer"
+                title="Task & approval notifications"
+                aria-label="Notifications"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {pendingApprovals.length > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-amber-400 absolute top-1.5 right-1.5 animate-pulse" />
+                )}
+              </button>
+
+              {notificationsOpen && (
+                <div className="absolute right-0 top-full mt-2 w-80 rounded-xl bg-[#111536] border border-[#323C7A] shadow-2xl p-3 z-50 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-white pb-1.5 border-b border-[#232954]">
+                    <span>Notifications ({pendingApprovals.length} pending)</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotificationsOpen(false)}
+                      className="text-[#7E88B8] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto space-y-1.5">
+                    {pendingApprovals.length === 0 && tasks.length === 0 ? (
+                      <div className="py-4 text-center text-xs text-[#7E88B8]">No alerts.</div>
+                    ) : (
+                      <>
+                        {pendingApprovals.map(t => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTaskId(t.id);
+                              setActiveNav('approvals');
+                              setNotificationsOpen(false);
+                            }}
+                            className="w-full text-left p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 text-xs cursor-pointer"
+                          >
+                            <div className="font-semibold text-amber-300 truncate">
+                              Approval Required: {t.title}
+                            </div>
+                            <div className="text-[11px] text-amber-200/75 truncate">
+                              {t.approvalRequest?.action}
+                            </div>
+                          </button>
+                        ))}
+                        {tasks.slice(0, 4).map(t => (
+                          <button
+                            key={`n_${t.id}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedTaskId(t.id);
+                              setActiveNav('workspace');
+                              setNotificationsOpen(false);
+                            }}
+                            className="w-full text-left p-2 rounded-lg bg-[#161B42] hover:bg-[#1E2556] text-xs cursor-pointer"
+                          >
+                            <div className="font-medium text-white truncate">{t.title}</div>
+                            <div className="text-[11px] text-[#7E88B8] font-mono">
+                              {t.status} • {new Date(t.updatedAt || t.createdAt).toLocaleTimeString()}
+                            </div>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Toggle Right Inspector */}
             <button
               type="button"
-              className="p-1.5 text-[#627D98] hover:text-white transition rounded-lg hover:bg-[#0F1E33] relative"
-              title="Notifications"
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+              className={`p-2 rounded-xl border transition cursor-pointer ${
+                inspectorOpen
+                  ? 'bg-[#262E69] text-white border-[#6366F1]'
+                  : 'text-[#A5B4FC] hover:text-white bg-[#121638] border-[#262E5E] hover:bg-[#1A204D]'
+              }`}
+              title={inspectorOpen ? 'Hide Project Context Inspector' : 'Show Project Context Inspector'}
+              aria-label="Toggle Project Inspector"
             >
-              <span className="text-xs">🔔</span>
+              {inspectorOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRight className="w-4 h-4" />}
             </button>
 
-            {/* User Avatar Circle */}
-            <div className="w-6 h-6 rounded-full bg-[#1E3A63] text-[#38BDF8] border border-[#2E5B9A] flex items-center justify-center font-bold text-[10px] select-none">
+            {/* User Avatar */}
+            <div
+              className="w-8 h-8 rounded-full bg-gradient-to-br from-[#6D5DFB] to-[#4F46E5] text-white border border-[#A5B4FC]/40 flex items-center justify-center font-bold text-xs select-none shadow-sm"
+              title="Operator Session Active"
+            >
               D
             </div>
           </div>
         </header>
 
-        {/* Central Dynamic Content Switcher */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 space-y-5">
+        {/* CENTRAL WORKSPACE CONTENT */}
+        <div className="flex-1 overflow-y-auto p-4 md:p-5 lg:p-6 flex flex-col min-h-0">
           {activeNav === 'workspace' && (
-            <div className="w-full space-y-5">
-              {/* Heading Row Matching Reference */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-xl bg-[#0F223D] border border-[#1E4976] flex items-center justify-center text-[#38BDF8] shrink-0">
-                      <FolderGit2 className="w-4 h-4" />
-                    </div>
-                    <div className="flex items-center gap-2.5">
-                      <h1 className="text-xl font-bold text-white tracking-tight font-sans">
-                        Agent Workspace
-                      </h1>
-                      <div className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#0B172A] border border-[#1E385C] text-[#38BDF8] font-mono text-xs cursor-pointer hover:border-[#38BDF8]/60 transition">
-                        <GitBranch className="w-3 h-3 text-[#38BDF8]" />
-                        <span>{activeProject?.git?.branch || 'main'}</span>
-                        <ChevronDown className="w-3 h-3 text-[#627D98]" />
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-xs text-[#829AB1] font-sans">
-                    Describe what you want to build, fix, or analyze. JARVIS will plan, execute, test, and show the results for your approval.
-                  </p>
-                </div>
-
-                {/* Connection Badges Top Right */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0A1628] border border-[#162E4E] text-xs font-mono text-[#CBD5E1]">
-                    <Laptop className="w-3.5 h-3.5 text-[#38BDF8]" />
-                    <span className="text-white font-medium">Windows Worker</span>
-                    <span className="flex items-center gap-1 text-[11px] text-[#34D399]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-                      <span>{windowsWorkerState.state === 'online' ? 'Connected' : 'Offline'}</span>
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0A1628] border border-[#162E4E] text-xs font-mono text-[#CBD5E1]">
-                    <Server className="w-3.5 h-3.5 text-[#627D98]" />
-                    <span className="text-white font-medium">VPS</span>
-                    <span className="flex items-center gap-1 text-[11px] text-[#34D399]">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                      <span>Online</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-              {/* Directive Submission Form */}
+            <div className="w-full flex-1 flex flex-col gap-4 min-h-0">
+              {/* Hero Banner + Composer + Execution Row */}
               <DirectiveComposer
                 directiveTitle={directiveTitle}
                 setDirectiveTitle={setDirectiveTitle}
@@ -591,243 +899,540 @@ export default function JarvisAgentWorkspace() {
                 setSelectedModel={setSelectedModel}
                 providers={providers}
                 activeProjectName={activeProject?.name}
+                branchName={activeProject?.git?.branch || 'main'}
                 selectedFilePath={selectedFilePath}
+                onClearSelectedFile={() => setSelectedFilePath(null)}
                 onSubmit={handleCreateDirective}
                 isSubmitting={isSubmitting}
+                isAnalyzing={Boolean(analyzingTaskId)}
                 workerOnline={windowsWorkerState.state === 'online'}
                 modelOnline={localOllamaOnline}
-                isWindowsWorkspace={Boolean(activeProject?.rootPath && /^[a-zA-Z]:\\/.test(activeProject.rootPath))}
+                isWindowsWorkspace={Boolean(activeProject?.rootPath && /^[a-zA-Z]:[/\\]/.test(activeProject.rootPath))}
+                onOpenProjectFiles={() => setShowFilePickerModal(true)}
               />
 
               {submitFeedback && (
                 <div
-                  className={`p-3 rounded-lg text-xs border flex items-center justify-between ${
+                  className={`px-3.5 py-2.5 rounded-xl text-xs border flex items-center justify-between shrink-0 ${
                     submitFeedback.type === 'success'
-                      ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-300'
-                      : 'bg-red-950/40 border-red-800/60 text-red-300'
+                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
                   }`}
                 >
                   <span>{submitFeedback.text}</span>
                   <button
+                    type="button"
                     onClick={() => setSubmitFeedback(null)}
-                    className="text-neutral-400 hover:text-neutral-200 ml-2"
+                    className="text-current opacity-70 hover:opacity-100 ml-2 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
 
-              {/* Directive Conversation / Inspection Stream */}
-              <div className="space-y-3">
-                {/* Reference Sub-Tabs Row */}
-                <div className="flex items-center justify-between border-b border-[#152338] pb-1">
-                  <div className="flex items-center gap-6 text-xs font-medium">
-                    <button
-                      type="button"
-                      className="text-[#38BDF8] border-b-2 border-[#38BDF8] pb-2 font-semibold flex items-center gap-1.5"
-                    >
-                      <span>Tasks</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveNav('ops')}
-                      className="text-[#829AB1] hover:text-white transition pb-2"
-                    >
-                      Execution Logs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveNav('approvals')}
-                      className="text-[#829AB1] hover:text-white transition pb-2"
-                    >
-                      Diff & Changes
-                    </button>
-                    <button
-                      type="button"
-                      className="text-[#829AB1] hover:text-white transition pb-2"
-                    >
-                      Tests
-                    </button>
-                    <button
-                      type="button"
-                      className="text-[#829AB1] hover:text-white transition pb-2"
-                    >
-                      Security Scan
-                    </button>
-                  </div>
+              {/* SUB-TABS BAR + TASK SELECTOR */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E244D] shrink-0">
+                <div className="flex items-center gap-6 text-[13px] font-medium overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('tasks')}
+                    className={`inline-flex items-center gap-2 pb-2.5 border-b-2 transition cursor-pointer shrink-0 ${
+                      workspaceTab === 'tasks'
+                        ? 'text-white border-[#7C3AED] font-semibold'
+                        : 'text-[#8B97C7] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <ListTodo className="w-4 h-4 text-[#818CF8]" />
+                    <span>Tasks</span>
+                  </button>
 
-                  <div className="flex items-center gap-2">
-                    <select
-                      value={selectedTaskId || ''}
-                      onChange={e => setSelectedTaskId(e.target.value)}
-                      className="bg-[#0B1526] border border-[#162942] rounded-lg px-2.5 py-1 text-xs text-[#CBD5E1] cursor-pointer focus:outline-none max-w-[200px] truncate"
-                    >
-                      {tasks.length === 0 ? (
-                        <option value="">No tasks queued</option>
-                      ) : (
-                        tasks.map(t => (
-                          <option key={t.id} value={t.id}>
-                            {t.title}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('diff')}
+                    className={`inline-flex items-center gap-2 pb-2.5 border-b-2 transition cursor-pointer shrink-0 ${
+                      workspaceTab === 'diff'
+                        ? 'text-white border-[#7C3AED] font-semibold'
+                        : 'text-[#8B97C7] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <GitCommit className="w-4 h-4 text-[#818CF8]" />
+                    <span>Diff &amp; Changes</span>
+                    {activeDiffText && (
+                      <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[#2E2B6B] text-[#C4B5FD]">
+                        diff
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('tests')}
+                    className={`inline-flex items-center gap-2 pb-2.5 border-b-2 transition cursor-pointer shrink-0 ${
+                      workspaceTab === 'tests'
+                        ? 'text-white border-[#7C3AED] font-semibold'
+                        : 'text-[#8B97C7] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <FlaskConical className="w-4 h-4 text-[#818CF8]" />
+                    <span>Tests</span>
+                    {selectedTask?.result?.testResults && selectedTask.result.testResults.length > 0 && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                          selectedTask.result.testResults.every(r => r.passed)
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {selectedTask.result.testResults.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab('security')}
+                    className={`inline-flex items-center gap-2 pb-2.5 border-b-2 transition cursor-pointer shrink-0 ${
+                      workspaceTab === 'security'
+                        ? 'text-white border-[#7C3AED] font-semibold'
+                        : 'text-[#8B97C7] border-transparent hover:text-white'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4 text-[#818CF8]" />
+                    <span>Security Scan</span>
+                  </button>
                 </div>
 
-                {selectedTask ? (
-                  <div className="rounded-2xl border border-[#162942] bg-[#0A1220] p-4 shadow-xl space-y-4">
-                    {/* Task Card Header */}
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-[#0F223D] border border-[#1E4976] flex items-center justify-center text-[#38BDF8] shrink-0">
-                          <FolderGit2 className="w-4 h-4" />
-                        </div>
-                        <div className="space-y-0.5">
-                          <h3 className="text-sm font-semibold text-white tracking-tight">
-                            {selectedTask.title}
-                          </h3>
-                          <p className="text-xs text-[#627D98]">
-                            {selectedTask.description || 'Add strict email validation rules and proper error messages'}
-                          </p>
-                        </div>
-                      </div>
+                {/* Quick Task Picker + Sync */}
+                <div className="flex items-center gap-2 pb-2">
+                  <select
+                    value={selectedTaskId || ''}
+                    onChange={e => setSelectedTaskId(e.target.value)}
+                    aria-label="Select task"
+                    className="bg-[#121638] border border-[#262E5E] rounded-lg px-2.5 py-1.5 text-xs text-white cursor-pointer focus:outline-none focus:border-[#6D5DFB] max-w-[220px] truncate"
+                  >
+                    {tasks.length === 0 ? (
+                      <option value="">No tasks queued</option>
+                    ) : (
+                      tasks.map(t => (
+                        <option key={t.id} value={t.id} className="bg-[#111536]">
+                          [{t.status}] {t.title}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={fetchTelemetry}
+                    className="p-1.5 rounded-lg bg-[#121638] border border-[#262E5E] text-[#9CA3D8] hover:text-white cursor-pointer transition"
+                    title="Refresh telemetry"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
 
-                      <div className="flex items-center gap-3">
-                        {/* Status Badge */}
-                        <span
-                          className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium ${
-                            selectedTask.status === 'succeeded'
-                              ? 'bg-[#064E3B]/60 text-[#34D399] border border-[#059669]/60'
-                              : selectedTask.status === 'awaiting_approval'
-                              ? 'bg-[#78350F]/60 text-[#FBBF24] border border-[#D97706]/60 animate-pulse'
-                              : selectedTask.status === 'running'
-                              ? 'bg-[#0C2D48]/80 text-[#38BDF8] border border-[#0284C7]/60'
-                              : selectedTask.status === 'failed'
-                              ? 'bg-[#450A0A]/80 text-[#F87171] border border-[#DC2626]/60'
-                              : 'bg-[#172554]/60 text-[#60A5FA] border border-[#1D4ED8]/60'
-                          }`}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                          <span className="capitalize">{selectedTask.status.replace('_', ' ')}</span>
-                        </span>
-
-                        <span className="text-xs font-mono text-[#627D98]">
-                          {new Date(selectedTask.createdAt).toLocaleDateString([], { month: '2-digit', day: '2-digit', year: 'numeric' })},{' '}
-                          {new Date(selectedTask.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                        </span>
-
-                        {/* Action menu dots */}
-                        <button
-                          type="button"
-                          className="p-1 rounded text-[#627D98] hover:text-white transition"
-                          title="More options"
-                        >
-                          ⋮
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Horizontal Task Lifecycle Progress Bar */}
-                    <div className="pt-2 border-t border-[#142339]">
-                      <TaskLifecycle task={selectedTask} />
-                    </div>
-
-                    {/* Pending Operator Approval Box if Blocked */}
-                    {selectedTask.status === 'awaiting_approval' && selectedTask.approvalRequest && (
-                      <div className="bg-amber-950/20 border border-amber-800/60 rounded-xl p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2 text-amber-400 text-xs font-semibold">
-                            <ShieldAlert className="w-4 h-4" />
-                            <span>Action Blocked: Level 3 Operator Signoff Required</span>
+              {/* SUB-TAB PANEL AREA (FILLS REMAINING VIEWPORT) */}
+              {workspaceTab === 'tasks' && (
+                <div className="flex-1 flex flex-col gap-3.5 min-h-[300px]">
+                  {selectedTask ? (
+                    <>
+                      {/* Selected Task Card + Lifecycle Strip */}
+                      <div className="rounded-2xl border border-[#262E5E] bg-[#111536] p-4 shadow-lg space-y-3 shrink-0">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-full flex items-center justify-center border shrink-0 ${
+                                selectedTask.status === 'succeeded'
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                                  : selectedTask.status === 'failed' || selectedTask.status === 'cancelled'
+                                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                                  : 'bg-[#232A63] border-[#6366F1]/50 text-[#A5B4FC]'
+                              }`}
+                            >
+                              {selectedTask.status === 'succeeded' ? (
+                                <CheckCircle2 className="w-5 h-5" />
+                              ) : selectedTask.status === 'failed' || selectedTask.status === 'cancelled' ? (
+                                <XCircle className="w-5 h-5" />
+                              ) : (
+                                <Activity className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <h3 className="text-sm sm:text-[15px] font-semibold text-white truncate">
+                                {selectedTask.title}
+                              </h3>
+                              <p className="text-xs text-[#8B97C7] truncate">
+                                {selectedTask.description || 'Execute directive against active sandbox workspace.'}
+                              </p>
+                            </div>
                           </div>
-                          <span className="text-[10px] font-mono text-neutral-500">
-                            {selectedTask.approvalRequest.id}
+
+                          {/* Status Badge + Timestamps + Quick Actions */}
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {selectedTask.status === 'queued' && (
+                              <button
+                                type="button"
+                                onClick={() => handleTriggerAnalysis(selectedTask.id)}
+                                disabled={analyzingTaskId === selectedTask.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#5B54F1] hover:bg-[#4F46E5] text-white text-xs font-medium cursor-pointer transition disabled:opacity-50"
+                              >
+                                {analyzingTaskId === selectedTask.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Play className="w-3 h-3 fill-current" />
+                                )}
+                                <span>Run Now</span>
+                              </button>
+                            )}
+
+                            {selectedTask.status === 'failed' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetryTask(selectedTask.id)}
+                                disabled={mutatingTaskId === selectedTask.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#232A63] hover:bg-[#2F3882] border border-[#4F46E5]/50 text-white text-xs font-medium cursor-pointer transition"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Retry</span>
+                              </button>
+                            )}
+
+                            {(selectedTask.status === 'queued' ||
+                              selectedTask.status === 'assigned' ||
+                              selectedTask.status === 'running') && (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelTask(selectedTask.id)}
+                                disabled={mutatingTaskId === selectedTask.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-medium cursor-pointer transition"
+                              >
+                                <Ban className="w-3 h-3" />
+                                <span>Cancel</span>
+                              </button>
+                            )}
+
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-medium border ${
+                                selectedTask.status === 'succeeded'
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                                  : selectedTask.status === 'awaiting_approval'
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/35 animate-pulse'
+                                  : selectedTask.status === 'running' || selectedTask.status === 'assigned'
+                                  ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
+                                  : selectedTask.status === 'failed'
+                                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                                  : 'bg-[#1D2452] text-[#A5B4FC] border-[#323C7A]'
+                              }`}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                              <span className="capitalize">{selectedTask.status.replace('_', ' ')}</span>
+                            </span>
+
+                            <span className="text-xs font-mono text-[#7E88B8]">
+                              {new Date(selectedTask.createdAt).toLocaleDateString()} {new Date(selectedTask.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-[#1E2550]">
+                          <TaskLifecycle task={selectedTask} />
+                        </div>
+
+                        {selectedTask.status === 'awaiting_approval' && selectedTask.approvalRequest && (
+                          <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-amber-300 text-xs font-semibold">
+                                <ShieldAlert className="w-4 h-4" />
+                                <span>Operator Signoff Required — Code Promotion Gate</span>
+                              </div>
+                              <span className="text-[11px] font-mono text-amber-200/70">
+                                {selectedTask.approvalRequest.id}
+                              </span>
+                            </div>
+                            <p className="text-xs text-amber-100/90 font-mono">
+                              {selectedTask.approvalRequest.description}
+                            </p>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setWorkspaceTab('diff')}
+                                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-[#1A204D] text-white border border-[#323C7A] hover:bg-[#242C66] cursor-pointer"
+                              >
+                                Inspect Diff
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleResolveApproval(selectedTask.id, false)}
+                                disabled={resolvingApprovalId === selectedTask.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30 cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" /> Reject
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleResolveApproval(selectedTask.id, true)}
+                                disabled={resolvingApprovalId === selectedTask.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600/30 text-emerald-200 border border-emerald-500/50 hover:bg-emerald-600/40 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" /> Authorize &amp; Promote
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Execution Log Panel (expands to fill remaining viewport) */}
+                      <ExecutionLogPanel task={selectedTask} fillHeight />
+                    </>
+                  ) : (
+                    <div className="flex-1 rounded-2xl border border-[#262E5E] bg-[#111536] p-10 flex flex-col items-center justify-center text-center gap-3">
+                      <Sparkles className="w-8 h-8 text-[#818CF8]" />
+                      <div className="text-sm font-semibold text-white">Ready to run your first directive</div>
+                      <p className="text-xs text-[#8B97C7] max-w-md">
+                        Enter a task in the composer above or choose an Example preset, then click Run analysis to inspect logs, diffs, and test results.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {workspaceTab === 'diff' && (
+                <div className="flex-1 rounded-2xl border border-[#262E5E] bg-[#0D1028] flex flex-col overflow-hidden min-h-[280px]">
+                  <div className="px-4 py-3 bg-[#111536] border-b border-[#232954] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <GitCommit className="w-4 h-4 text-[#818CF8]" />
+                      <span>Diff &amp; Code Changes</span>
+                      {selectedTask?.approvalRequest?.diffHash && (
+                        <span className="text-[11px] font-mono text-[#7E88B8]">
+                          SHA256: {selectedTask.approvalRequest.diffHash.slice(0, 12)}...
+                        </span>
+                      )}
+                    </div>
+                    {selectedTask?.result?.changedFiles && selectedTask.result.changedFiles.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedTask.result.changedFiles.map((f, i) => (
+                          <span
+                            key={i}
+                            className="px-2 py-0.5 rounded-md bg-[#1D2452] border border-[#323C7A] text-[11px] font-mono text-[#C4B5FD]"
+                          >
+                            {f}
                           </span>
-                        </div>
-                        <p className="text-xs text-amber-200/90 font-mono">
-                          {selectedTask.approvalRequest.description}
-                        </p>
-                        <div className="flex justify-end gap-2 pt-1">
-                          <button
-                            onClick={() => handleResolveApproval(selectedTask.id, false)}
-                            disabled={resolvingApprovalId === selectedTask.id}
-                            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg bg-red-950/60 text-red-300 border border-red-800 hover:bg-red-900/60 transition"
-                          >
-                            <X className="w-3.5 h-3.5" /> Reject Directive
-                          </button>
-                          <button
-                            onClick={() => handleResolveApproval(selectedTask.id, true)}
-                            disabled={resolvingApprovalId === selectedTask.id}
-                            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-lg bg-emerald-950/60 text-emerald-300 border border-emerald-800 hover:bg-emerald-900/60 transition"
-                          >
-                            <Check className="w-3.5 h-3.5" /> Authorize Execution
-                          </button>
-                        </div>
+                        ))}
                       </div>
                     )}
+                  </div>
 
-                    {/* Integrated Execution Log Panel */}
-                    <ExecutionLogPanel task={selectedTask} />
+                  <div className="flex-1 overflow-y-auto p-4 font-mono text-xs bg-[#090B1E]">
+                    {activeDiffText ? (
+                      <div className="space-y-0.5 leading-relaxed">
+                        {activeDiffText.split('\n').map((line, i) => {
+                          const cls = line.startsWith('+') && !line.startsWith('+++')
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : line.startsWith('-') && !line.startsWith('---')
+                            ? 'bg-rose-500/15 text-rose-300'
+                            : line.startsWith('@@')
+                            ? 'text-[#818CF8] bg-[#181F4A]/60'
+                            : 'text-[#CBD5E1]';
+                          return (
+                            <div key={i} className={`px-2 py-0.5 rounded whitespace-pre-wrap break-all ${cls}`}>
+                              {line || ' '}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-2 font-sans">
+                        <GitCommit className="w-7 h-7 text-[#4F5A8E]" />
+                        <div className="text-sm font-medium text-white">No code diff for selected task</div>
+                        <p className="text-xs text-[#8B97C7] max-w-md">
+                          Read-only analysis tasks do not modify files. Select Controlled code edit mode to generate an isolated Git worktree diff.
+                        </p>
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <div className="rounded-2xl border border-[#162942] bg-[#0A1220] p-10 text-center text-[#627D98] text-xs">
-                    No active directive selected. Choose a task from the Directives list or submit a new directive.
+                </div>
+              )}
+
+              {workspaceTab === 'tests' && (
+                <div className="flex-1 rounded-2xl border border-[#262E5E] bg-[#0D1028] flex flex-col overflow-hidden min-h-[280px]">
+                  <div className="px-4 py-3 bg-[#111536] border-b border-[#232954] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <FlaskConical className="w-4 h-4 text-[#818CF8]" />
+                      <span>Automated Verification Results</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTaskType('test_run');
+                        setDirectiveTitle(`Run verification suite on ${activeProject?.name || 'workspace'}`);
+                        setDirectiveDescription('Execute isolated verification checks and record test exit status.');
+                      }}
+                      className="px-3 py-1 rounded-lg bg-[#232A63] hover:bg-[#2F3882] border border-[#4F46E5]/50 text-xs font-medium text-white cursor-pointer"
+                    >
+                      Prepare Test Run
+                    </button>
                   </div>
-                )}
-              </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#090B1E]">
+                    {selectedTask?.result?.testResults && selectedTask.result.testResults.length > 0 ? (
+                      selectedTask.result.testResults.map((tr, i) => (
+                        <div key={i} className="rounded-xl border border-[#262E5E] bg-[#111536] p-4 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs text-white font-semibold">{tr.command}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-mono text-[#7E88B8]">{tr.durationMs}ms</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
+                                  tr.passed
+                                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                                    : 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                                }`}
+                              >
+                                {tr.passed ? 'PASSED' : `FAILED (${tr.exitCode})`}
+                              </span>
+                            </div>
+                          </div>
+                          <pre className="p-3 rounded-lg bg-[#090B1E] border border-[#1E244D] font-mono text-xs text-[#CBD5E1] whitespace-pre-wrap overflow-x-auto max-h-60">
+                            {tr.output}
+                          </pre>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="h-full flex flex-col items-center justify-center text-center py-10 space-y-2">
+                        <FlaskConical className="w-7 h-7 text-[#4F5A8E]" />
+                        <div className="text-sm font-medium text-white">No test runs attached to this task</div>
+                        <p className="text-xs text-[#8B97C7] max-w-md">
+                          Run an Isolated test run or Controlled code edit directive to inspect stdout, exit codes, and timings here.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {workspaceTab === 'security' && (
+                <div className="flex-1 rounded-2xl border border-[#262E5E] bg-[#0D1028] flex flex-col overflow-hidden min-h-[280px]">
+                  <div className="px-4 py-3 bg-[#111536] border-b border-[#232954] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <ShieldCheck className="w-4 h-4 text-[#818CF8]" />
+                      <span>Live Security &amp; Infrastructure Scan</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={fetchOpsDiagnostics}
+                      disabled={loadingOps}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#5B54F1] hover:bg-[#4F46E5] text-xs font-medium text-white cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${loadingOps ? 'animate-spin' : ''}`} />
+                      <span>{loadingOps ? 'Scanning...' : 'Scan Now'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#090B1E]">
+                    {opsData ? (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="p-3 rounded-xl bg-[#111536] border border-[#262E5E]">
+                            <div className="text-[11px] font-mono text-[#7E88B8]">HOST</div>
+                            <div className="text-sm font-bold text-white mt-0.5 truncate">
+                              {opsData.host?.hostname || 'Control Core'}
+                            </div>
+                            <div className="text-xs text-[#8B97C7] font-mono">
+                              {opsData.host?.platform} • {opsData.host?.cpuCount || 4} vCPU
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#111536] border border-[#262E5E]">
+                            <div className="text-[11px] font-mono text-[#7E88B8]">MEMORY</div>
+                            <div className="text-sm font-bold text-white mt-0.5">
+                              {opsData.host?.memory?.usedPercentage ?? 0}% used
+                            </div>
+                            <div className="text-xs text-[#8B97C7] font-mono">
+                              Free: {((opsData.host?.memory?.freeBytes || 0) / 1024 ** 3).toFixed(2)} GB
+                            </div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#111536] border border-[#262E5E]">
+                            <div className="text-[11px] font-mono text-[#7E88B8]">WORKERS</div>
+                            <div className="text-sm font-bold text-[#C4B5FD] mt-0.5">
+                              {opsData.workers?.activeCount ?? 0} / {opsData.workers?.totalRegistered ?? workers.length} Online
+                            </div>
+                            <div className="text-xs text-[#8B97C7] font-mono">Heartbeat verified</div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2">
+                          {(opsData.findings || []).map((f: any) => (
+                            <div key={f.id} className="p-3.5 rounded-xl bg-[#111536] border border-[#262E5E] space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-white">{f.title}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono uppercase bg-[#232A63] text-[#C4B5FD]">
+                                  {f.severity}
+                                </span>
+                              </div>
+                              <p className="text-xs text-[#9CA3D8]">{f.evidence}</p>
+                              <p className="text-xs text-[#7E88B8]">Recommendation: {f.recommendation}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="py-10 text-center text-xs text-[#7E88B8]">
+                        {loadingOps ? 'Running infrastructure diagnostics...' : 'Click Scan Now to inspect security telemetry.'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {/* TAB 2: FILE EXPLORER */}
           {activeNav === 'files' && (
-            <div className="w-full grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 flex flex-col h-[650px]">
-                <div className="flex items-center justify-between pb-3 border-b border-neutral-800 mb-2">
-                  <span className="text-xs font-mono font-semibold text-neutral-300 flex items-center gap-1.5">
-                    <FolderGit2 className="w-4 h-4 text-cyan-400" />
+            <div className="w-full flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 min-h-0">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 flex flex-col min-h-[420px]">
+                <div className="flex items-center justify-between pb-3 border-b border-[#1E244D] mb-2">
+                  <span className="text-xs font-mono font-semibold text-white flex items-center gap-1.5">
+                    <FolderGit2 className="w-4 h-4 text-[#818CF8]" />
                     Project Tree
                   </span>
-                  <span className="text-[10px] font-mono text-neutral-500">
+                  <span className="text-[11px] font-mono text-[#7E88B8]">
                     {loadingFiles ? 'Scanning...' : `${fileTree.length} roots`}
                   </span>
                 </div>
                 <div className="flex-1 overflow-y-auto">
                   {loadingFiles ? (
-                    <div className="text-neutral-500 text-xs text-center py-8 font-mono">
-                      Scanning directory...
-                    </div>
+                    <div className="text-[#7E88B8] text-xs text-center py-8 font-mono">Scanning directory...</div>
                   ) : fileTree.length > 0 ? (
                     renderTree(fileTree)
                   ) : (
-                    <div className="text-neutral-500 text-xs text-center py-8 font-mono">
+                    <div className="text-[#7E88B8] text-xs text-center py-8 font-mono">
                       No files found in workspace root.
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="md:col-span-2 bg-[#0b101c] border border-neutral-800 rounded-xl p-4 flex flex-col h-[650px]">
-                <div className="flex items-center justify-between pb-3 border-b border-neutral-800 mb-2">
-                  <span className="text-xs font-mono text-neutral-300 flex items-center gap-1.5 truncate">
-                    <FileCode2 className="w-4 h-4 text-cyan-400 shrink-0" />
+              <div className="md:col-span-2 bg-[#0D1028] border border-[#232954] rounded-2xl p-4 flex flex-col min-h-[420px]">
+                <div className="flex items-center justify-between pb-3 border-b border-[#1E244D] mb-2">
+                  <span className="text-xs font-mono text-white flex items-center gap-1.5 truncate">
+                    <FileCode2 className="w-4 h-4 text-[#818CF8] shrink-0" />
                     <span className="truncate">{selectedFilePath || 'Select a file to inspect'}</span>
                   </span>
                   {fileContent && (
                     <button
+                      type="button"
                       onClick={() => navigator.clipboard.writeText(fileContent)}
-                      className="p-1 rounded text-neutral-400 hover:text-white"
+                      className="p-1.5 rounded-lg text-[#9CA3D8] hover:text-white hover:bg-[#19204A] cursor-pointer"
                       title="Copy file content"
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
-                <div className="flex-1 bg-[#050811] border border-neutral-900 rounded-lg p-3 font-mono text-xs overflow-auto text-neutral-300">
+                <div className="flex-1 bg-[#090B1E] border border-[#1E244D] rounded-xl p-3.5 font-mono text-xs overflow-auto text-[#CBD5E1]">
                   {fileContent ? (
                     <pre className="whitespace-pre-wrap">{fileContent}</pre>
                   ) : (
-                    <div className="text-neutral-600 text-center py-12">
+                    <div className="text-[#7E88B8] text-center py-12 font-sans">
                       Click any file in the tree to read its contents.
                     </div>
                   )}
@@ -836,32 +1441,32 @@ export default function JarvisAgentWorkspace() {
             </div>
           )}
 
-          {/* TAB 3: DIRECTIVES & QUEUE */}
+          {/* TAB 3: DIRECTIVES PIPELINE */}
           {activeNav === 'tasks' && (
             <div className="w-full space-y-4">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div className="flex items-center gap-2">
-                  <ListTodo className="w-4 h-4 text-cyan-400" />
-                  <span className="text-sm font-semibold text-neutral-100">Directives Pipeline</span>
-                  <span className="text-xs font-mono text-neutral-500">({tasks.length} total)</span>
+                  <ListTodo className="w-4 h-4 text-[#818CF8]" />
+                  <span className="text-sm font-semibold text-white">Directives Pipeline</span>
+                  <span className="text-xs font-mono text-[#7E88B8]">({tasks.length} total)</span>
                 </div>
 
                 <div className="flex items-center gap-2 w-full sm:w-auto">
                   <div className="relative flex-1 sm:w-64">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-neutral-500" />
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[#7E88B8]" />
                     <input
                       type="text"
                       placeholder="Search tasks..."
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
-                      className="w-full pl-8 pr-3 py-1.5 bg-[#070b13] border border-neutral-800 rounded-lg text-xs text-neutral-200 focus:outline-none focus:border-cyan-500 font-mono"
+                      className="w-full pl-8 pr-3 py-1.5 bg-[#121638] border border-[#262E5E] rounded-lg text-xs text-white focus:outline-none focus:border-[#6D5DFB] font-mono"
                     />
                   </div>
 
                   <select
                     value={taskFilterStatus}
                     onChange={e => setTaskFilterStatus(e.target.value)}
-                    className="px-2.5 py-1.5 bg-[#070b13] border border-neutral-800 rounded-lg text-xs text-neutral-200 focus:outline-none focus:border-cyan-500 font-mono"
+                    className="px-2.5 py-1.5 bg-[#121638] border border-[#262E5E] rounded-lg text-xs text-white focus:outline-none focus:border-[#6D5DFB] font-mono"
                   >
                     <option value="all">All States</option>
                     <option value="queued">Queued</option>
@@ -869,13 +1474,14 @@ export default function JarvisAgentWorkspace() {
                     <option value="awaiting_approval">Awaiting Approval</option>
                     <option value="succeeded">Succeeded</option>
                     <option value="failed">Failed</option>
+                    <option value="cancelled">Cancelled</option>
                   </select>
                 </div>
               </div>
 
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl overflow-hidden divide-y divide-neutral-800/80">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl overflow-hidden divide-y divide-[#1E244D]">
                 {filteredTasks.length === 0 ? (
-                  <div className="p-12 text-center text-neutral-500 text-xs font-mono">
+                  <div className="p-12 text-center text-[#7E88B8] text-xs font-mono">
                     No directives found matching current filter.
                   </div>
                 ) : (
@@ -885,42 +1491,42 @@ export default function JarvisAgentWorkspace() {
                       onClick={() => {
                         setSelectedTaskId(t.id);
                         setActiveNav('workspace');
+                        setWorkspaceTab('tasks');
                       }}
-                      className={`p-4 flex items-center justify-between hover:bg-neutral-800/30 transition cursor-pointer ${
-                        selectedTaskId === t.id ? 'bg-cyan-950/20' : ''
+                      className={`p-4 flex items-center justify-between hover:bg-[#151A3E] transition cursor-pointer ${
+                        selectedTaskId === t.id ? 'bg-[#1B2052]' : ''
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
+                      <div className="space-y-1 min-w-0 pr-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase ${
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase ${
                               t.status === 'succeeded'
-                                ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                                 : t.status === 'awaiting_approval'
-                                ? 'bg-amber-950 text-amber-400 border border-amber-800 animate-pulse'
+                                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35 animate-pulse'
                                 : t.status === 'running'
-                                ? 'bg-cyan-950 text-cyan-400 border border-cyan-800'
+                                ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/50'
                                 : t.status === 'failed'
-                                ? 'bg-red-950 text-red-400 border border-red-800'
-                                : 'bg-neutral-800 text-neutral-300'
+                                ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                                : 'bg-[#1D2452] text-[#A5B4FC]'
                             }`}
                           >
                             {t.status}
                           </span>
-                          <span className="text-xs font-mono text-neutral-500">{t.id}</span>
-                          <span className="text-xs text-neutral-600">•</span>
-                          <span className="text-xs text-neutral-400 font-mono">
-                            {new Date(t.createdAt).toLocaleTimeString()}
+                          <span className="text-xs font-mono text-[#7E88B8] truncate">{t.id}</span>
+                          <span className="text-xs text-[#7E88B8] font-mono">
+                            {new Date(t.createdAt).toLocaleString()}
                           </span>
                         </div>
-                        <h4 className="text-sm font-medium text-neutral-200">{t.title}</h4>
+                        <h4 className="text-sm font-medium text-white truncate">{t.title}</h4>
                       </div>
 
-                      <div className="flex items-center gap-3">
-                        <span className="text-[10px] font-mono text-neutral-500 px-2 py-1 rounded bg-[#070b13] border border-neutral-800">
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-[11px] font-mono text-[#A5B4FC] px-2.5 py-1 rounded-lg bg-[#121638] border border-[#262E5E]">
                           {t.workerId || 'pc_worker_local'}
                         </span>
-                        <ChevronRight className="w-4 h-4 text-neutral-600" />
+                        <ChevronRight className="w-4 h-4 text-[#7E88B8]" />
                       </div>
                     </div>
                   ))
@@ -932,48 +1538,50 @@ export default function JarvisAgentWorkspace() {
           {/* TAB 4: OPERATOR APPROVALS */}
           {activeNav === 'approvals' && (
             <div className="w-full space-y-4">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-5">
-                <div className="flex items-center gap-2 text-amber-400 mb-1">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5">
+                <div className="flex items-center gap-2 text-amber-300 mb-1">
                   <ShieldAlert className="w-5 h-5" />
                   <h2 className="text-sm font-bold">Operator Authorization Queue</h2>
                 </div>
-                <p className="text-xs text-neutral-400">
-                  Level 3 directives (e.g. branch promotions, production executions) require explicit operator review and cryptographic diff verification before committing.
+                <p className="text-xs text-[#8B97C7]">
+                  Level 3 directives (branch promotions, production changes) require operator review and SHA-256 diff verification before promotion.
                 </p>
               </div>
 
               {pendingApprovals.length === 0 ? (
-                <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-12 text-center text-neutral-500 text-xs font-mono">
+                <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-12 text-center text-[#7E88B8] text-xs font-mono">
                   No actions currently pending operator authorization.
                 </div>
               ) : (
                 pendingApprovals.map(t => (
-                  <div key={t.id} className="bg-[#0b101c] border border-amber-900/50 rounded-xl p-5 space-y-4">
-                    <div className="flex justify-between items-start">
+                  <div key={t.id} className="bg-[#0D1028] border border-amber-500/40 rounded-2xl p-5 space-y-4">
+                    <div className="flex justify-between items-start gap-3">
                       <div>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-950 text-amber-400 border border-amber-800 font-bold">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/15 text-amber-300 border border-amber-500/35 font-bold">
                           SENSITIVE LEVEL 3 DIRECTIVE
                         </span>
-                        <h3 className="text-sm font-bold text-white mt-1.5">{t.approvalRequest?.action || t.title}</h3>
-                        <p className="text-xs text-neutral-400">{t.approvalRequest?.description}</p>
+                        <h3 className="text-sm font-bold text-white mt-2">{t.approvalRequest?.action || t.title}</h3>
+                        <p className="text-xs text-[#9CA3D8]">{t.approvalRequest?.description}</p>
                       </div>
-                      <span className="text-xs font-mono text-neutral-500">{t.id}</span>
+                      <span className="text-xs font-mono text-[#7E88B8]">{t.id}</span>
                     </div>
 
-                    <div className="p-3 bg-[#070b13] rounded-lg border border-neutral-800 font-mono text-xs text-neutral-300">
-                      Target Entity: <span className="text-amber-400">{t.approvalRequest?.target || t.scope.workspaceRoot}</span>
+                    <div className="p-3 bg-[#090B1E] rounded-xl border border-[#232954] font-mono text-xs text-[#CBD5E1]">
+                      Target Entity: <span className="text-amber-300">{t.approvalRequest?.target || t.scope.workspaceRoot}</span>
                     </div>
 
                     <div className="flex justify-end gap-2 pt-2">
                       <button
+                        type="button"
                         onClick={() => handleResolveApproval(t.id, false)}
-                        className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-lg bg-red-950/60 text-red-300 border border-red-800 hover:bg-red-900/60 transition"
+                        className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-xl bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30 transition cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" /> Reject
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleResolveApproval(t.id, true)}
-                        className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-lg bg-emerald-950/60 text-emerald-300 border border-emerald-800 hover:bg-emerald-900/60 transition"
+                        className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium rounded-xl bg-emerald-600/30 text-emerald-200 border border-emerald-500/50 hover:bg-emerald-600/40 transition cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" /> Authorize Execution
                       </button>
@@ -987,12 +1595,12 @@ export default function JarvisAgentWorkspace() {
           {/* TAB 5: WORKERS TELEMETRY */}
           {activeNav === 'workers' && (
             <div className="w-full space-y-4">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 flex justify-between items-center">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 flex justify-between items-center">
                 <div className="flex items-center gap-2">
-                  <Server className="w-4 h-4 text-cyan-400" />
-                  <span className="text-sm font-semibold text-neutral-100">Registered Worker Daemons</span>
+                  <Server className="w-4 h-4 text-[#818CF8]" />
+                  <span className="text-sm font-semibold text-white">Registered Worker Daemons</span>
                 </div>
-                <span className="text-xs font-mono text-neutral-400">
+                <span className="text-xs font-mono text-[#A5B4FC]">
                   {onlineWorkersCount} active daemon(s)
                 </span>
               </div>
@@ -1001,41 +1609,41 @@ export default function JarvisAgentWorkspace() {
                 {workers.map(w => {
                   const state = getWorkerState(w.status, w.lastHeartbeat, 60000);
                   return (
-                    <div key={w.id} className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 space-y-3 font-mono text-xs">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <div className="font-semibold text-neutral-200">{w.name}</div>
-                          <div className="text-[10px] text-neutral-500">{w.id}</div>
+                    <div key={w.id} className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 space-y-3 font-mono text-xs">
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">{w.name}</div>
+                          <div className="text-[11px] text-[#7E88B8] truncate">{w.id}</div>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
                             state.state === 'online'
-                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
                               : state.state === 'stale'
-                              ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                              : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
+                              ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                              : 'bg-[#1D2452] text-[#8B97C7] border border-[#323C7A]'
                           }`}
                         >
                           {state.label}
                         </span>
                       </div>
 
-                      <div className="text-[11px] space-y-1 text-neutral-400 border-t border-neutral-800/60 pt-2">
+                      <div className="text-[11px] space-y-1 text-[#8B97C7] border-t border-[#1E244D] pt-2">
                         <div className="flex justify-between">
                           <span>Last Heartbeat:</span>
-                          <span className="text-neutral-300">
+                          <span className="text-white">
                             {w.lastHeartbeat ? new Date(w.lastHeartbeat).toLocaleTimeString() : 'Never'}
                           </span>
                         </div>
                         <div className="flex justify-between">
                           <span>Current Lease:</span>
-                          <span className="text-cyan-400">{w.currentTaskId || 'Idle'}</span>
+                          <span className="text-[#C4B5FD]">{w.currentTaskId || 'Idle'}</span>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap gap-1 pt-1">
+                      <div className="flex flex-wrap gap-1.5 pt-1">
                         {w.capabilities.map((cap: string, i: number) => (
-                          <span key={i} className="px-1.5 py-0.5 bg-[#070b13] border border-neutral-800 rounded text-[9px] text-neutral-400">
+                          <span key={i} className="px-2 py-0.5 bg-[#121638] border border-[#262E5E] rounded-md text-[10px] text-[#A5B4FC]">
                             {cap}
                           </span>
                         ))}
@@ -1047,17 +1655,18 @@ export default function JarvisAgentWorkspace() {
             </div>
           )}
 
-          {/* TAB 6: PROJECTS & SANDBOXES */}
+          {/* TAB 6: SANDBOX REPOS */}
           {activeNav === 'projects' && (
             <div className="w-full space-y-4">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 flex justify-between items-center">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 flex justify-between items-center">
                 <div className="flex items-center gap-2">
-                  <FolderGit2 className="w-4 h-4 text-cyan-400" />
-                  <span className="text-sm font-semibold text-neutral-100">Registered Sandbox Workspaces</span>
+                  <FolderGit2 className="w-4 h-4 text-[#818CF8]" />
+                  <span className="text-sm font-semibold text-white">Registered Sandbox Workspaces</span>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setShowAddProjectModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-600/20 border border-cyan-500/40 text-cyan-300 rounded-lg text-xs font-mono hover:bg-cyan-600/30 transition"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-[#5B54F1] to-[#4F46E5] text-white rounded-xl text-xs font-semibold hover:brightness-110 transition cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5" /> Add Project
                 </button>
@@ -1065,18 +1674,19 @@ export default function JarvisAgentWorkspace() {
 
               <div className="space-y-3">
                 {projects.map(p => (
-                  <div key={p.id} className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 space-y-2">
-                    <div className="flex justify-between items-center">
+                  <div key={p.id} className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 space-y-2">
+                    <div className="flex justify-between items-center gap-2">
                       <h4 className="text-sm font-semibold text-white">{p.name}</h4>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono px-2 py-0.5 rounded bg-neutral-900 border border-neutral-800 text-cyan-400 flex items-center gap-1">
+                        <span className="text-xs font-mono px-2.5 py-0.5 rounded-lg bg-[#121638] border border-[#262E5E] text-[#A5B4FC] flex items-center gap-1">
                           <GitBranch className="w-3 h-3" />
                           {p.git?.branch || 'main'}
                         </span>
                         {p.custom && (
                           <button
+                            type="button"
                             onClick={() => handleDeleteProject(p.id)}
-                            className="p-1 text-red-400 hover:text-red-300 hover:bg-red-950/40 rounded transition"
+                            className="p-1.5 text-rose-400 hover:text-rose-300 hover:bg-rose-500/15 rounded-lg transition cursor-pointer"
                             title="Remove project registration"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1084,114 +1694,119 @@ export default function JarvisAgentWorkspace() {
                         )}
                       </div>
                     </div>
-                    <p className="text-xs font-mono text-neutral-400">{p.rootPath}</p>
-                    <p className="text-xs text-neutral-500">{p.description}</p>
+                    <p className="text-xs font-mono text-[#A5B4FC]">{p.rootPath}</p>
+                    <p className="text-xs text-[#7E88B8]">{p.description}</p>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* TAB 7: JARVIS OPERATIONS & SECURITY AGENT */}
+          {/* TAB 7: OPS & SECURITY AUDIT */}
           {activeNav === 'ops' && (
-            <div className="w-full space-y-6">
-              <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div className="w-full space-y-5">
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                   <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-cyan-400" />
-                    JARVIS Operations & Security Operations
+                    <ShieldCheck className="w-4 h-4 text-[#818CF8]" />
+                    JARVIS Operations &amp; Security Audit
                   </h2>
-                  <p className="text-xs text-neutral-400 mt-1">
-                    Continuous monitoring of VPS host resources, connected worker daemons, and non-destructive security audits.
+                  <p className="text-xs text-[#8B97C7] mt-1">
+                    Live inspection of VPS host resources, connected worker daemons, and security posture.
                   </p>
                 </div>
 
                 <button
-                  onClick={async () => {
-                    setLoadingOps(true);
-                    try {
-                      const res = await fetch('/api/jarvis/ops');
-                      if (res.ok) {
-                        const d = await res.json();
-                        setOpsData(d);
-                      }
-                    } catch (e) {
-                      console.error(e);
-                    } finally {
-                      setLoadingOps(false);
-                    }
-                  }}
+                  type="button"
+                  onClick={fetchOpsDiagnostics}
                   disabled={loadingOps}
-                  className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white rounded-lg text-xs font-semibold tracking-wide transition shadow-lg shadow-cyan-950/40 disabled:opacity-50"
+                  className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#5B54F1] to-[#7C3AED] hover:brightness-110 text-white rounded-xl text-xs font-semibold transition shadow-lg disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingOps ? 'animate-spin' : ''}`} />
                   {loadingOps ? 'Scanning Infrastructure...' : 'Run Diagnostics'}
                 </button>
               </div>
 
-              {/* Host Infrastructure Telemetry */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 space-y-2">
-                  <div className="text-[10px] font-mono text-neutral-500 uppercase">Host Infrastructure</div>
-                  <div className="text-sm font-bold text-neutral-100">{opsData?.host?.hostname || '194.233.85.181 (VPS)'}</div>
-                  <div className="text-xs text-neutral-400 font-mono">Platform: {opsData?.host?.platform || 'linux'} (4 vCPU)</div>
+                <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 space-y-1.5">
+                  <div className="text-[11px] font-mono text-[#7E88B8] uppercase">Host Infrastructure</div>
+                  <div className="text-sm font-bold text-white">{opsData?.host?.hostname || '194.233.85.181 (VPS)'}</div>
+                  <div className="text-xs text-[#9CA3D8] font-mono">
+                    Platform: {opsData?.host?.platform || 'linux'} ({opsData?.host?.cpuCount || 4} vCPU)
+                  </div>
                 </div>
 
-                <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 space-y-2">
-                  <div className="text-[10px] font-mono text-neutral-500 uppercase">Host Memory Utilization</div>
-                  <div className="text-sm font-bold text-neutral-100">{opsData?.host?.memUsagePercent ? `${opsData.host.memUsagePercent}%` : 'Normal'}</div>
-                  <div className="text-xs text-neutral-400 font-mono">Free RAM: {opsData?.host?.freeMemGb ? `${opsData.host.freeMemGb} GB` : 'Healthy'}</div>
+                <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 space-y-1.5">
+                  <div className="text-[11px] font-mono text-[#7E88B8] uppercase">Host Memory Utilization</div>
+                  <div className="text-sm font-bold text-white">
+                    {opsData?.host?.memory?.usedPercentage !== undefined
+                      ? `${opsData.host.memory.usedPercentage}%`
+                      : 'Normal'}
+                  </div>
+                  <div className="text-xs text-[#9CA3D8] font-mono">
+                    Free RAM:{' '}
+                    {opsData?.host?.memory?.freeBytes
+                      ? `${(opsData.host.memory.freeBytes / 1024 ** 3).toFixed(2)} GB`
+                      : 'Healthy'}
+                  </div>
                 </div>
 
-                <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-4 space-y-2">
-                  <div className="text-[10px] font-mono text-neutral-500 uppercase">Connected Worker Nodes</div>
-                  <div className="text-sm font-bold text-cyan-400">{opsData?.workersCount || workers.length} Node(s) Monitored</div>
-                  <div className="text-xs text-neutral-400 font-mono">Status: Continuous Heartbeat</div>
+                <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-4 space-y-1.5">
+                  <div className="text-[11px] font-mono text-[#7E88B8] uppercase">Connected Worker Nodes</div>
+                  <div className="text-sm font-bold text-[#C4B5FD]">
+                    {opsData?.workers?.activeCount ?? onlineWorkersCount} Online /{' '}
+                    {opsData?.workers?.totalRegistered ?? workers.length} Registered
+                  </div>
+                  <div className="text-xs text-[#9CA3D8] font-mono">Status: Continuous Heartbeat</div>
                 </div>
               </div>
 
-              {/* Findings List */}
-              <div className="space-y-4">
-                <h3 className="text-xs font-mono uppercase tracking-wider text-neutral-400 flex items-center gap-1.5 font-medium">
-                  <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                  Security & Health Findings ({opsData?.findings?.length || 0})
+              <div className="space-y-3">
+                <h3 className="text-xs font-mono uppercase tracking-wider text-[#A5B4FC] flex items-center gap-1.5 font-semibold">
+                  <Activity className="w-3.5 h-3.5 text-[#818CF8]" />
+                  Security &amp; Health Findings ({opsData?.findings?.length || 0})
                 </h3>
 
-                {(!opsData || !opsData.findings || opsData.findings.length === 0) ? (
-                  <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-8 text-center text-neutral-500 font-mono text-xs">
+                {!opsData || !opsData.findings || opsData.findings.length === 0 ? (
+                  <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-8 text-center text-[#7E88B8] font-mono text-xs">
                     Click &apos;Run Diagnostics&apos; above to initiate live asset telemetry check.
                   </div>
                 ) : (
                   opsData.findings.map((f: any) => (
-                    <div key={f.id} className="bg-[#0b101c] border border-neutral-800 rounded-xl p-5 space-y-3">
+                    <div key={f.id} className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-mono uppercase font-bold ${
-                            f.severity === 'critical' ? 'bg-red-950 text-red-400 border border-red-800' :
-                            f.severity === 'high' ? 'bg-amber-950 text-amber-400 border border-amber-800' :
-                            f.severity === 'medium' ? 'bg-yellow-950 text-yellow-400 border border-yellow-800' :
-                            'bg-cyan-950 text-cyan-400 border border-cyan-800'
-                          }`}>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase font-bold ${
+                              f.severity === 'critical'
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                : f.severity === 'high'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-[#232A63] text-[#C4B5FD] border border-[#3E4A96]'
+                            }`}
+                          >
                             {f.severity}
                           </span>
                           <span className="text-xs font-bold text-white">{f.title}</span>
                         </div>
-                        <span className="text-[11px] font-mono text-neutral-500">{f.asset}</span>
+                        <span className="text-xs font-mono text-[#7E88B8]">{f.asset}</span>
                       </div>
 
-                      <div className="p-3 bg-[#070b13] rounded-lg border border-neutral-800 font-mono text-xs text-neutral-300">
-                        <span className="text-neutral-500 block mb-1">EVIDENCE:</span>
+                      <div className="p-3 bg-[#090B1E] rounded-xl border border-[#1E244D] font-mono text-xs text-[#CBD5E1]">
+                        <span className="text-[#7E88B8] block mb-1">EVIDENCE:</span>
                         {f.evidence}
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         <div>
-                          <span className="text-[10px] font-mono text-neutral-500 uppercase block mb-0.5">Impact:</span>
-                          <p className="text-neutral-300">{f.impact}</p>
+                          <span className="text-[10px] font-mono text-[#7E88B8] uppercase block mb-0.5">Impact:</span>
+                          <p className="text-[#CBD5E1]">{f.impact}</p>
                         </div>
                         <div>
-                          <span className="text-[10px] font-mono text-neutral-500 uppercase block mb-0.5">Recommendation:</span>
-                          <p className="text-neutral-300">{f.recommendation}</p>
+                          <span className="text-[10px] font-mono text-[#7E88B8] uppercase block mb-0.5">
+                            Recommendation:
+                          </span>
+                          <p className="text-[#CBD5E1]">{f.recommendation}</p>
                         </div>
                       </div>
                     </div>
@@ -1203,39 +1818,105 @@ export default function JarvisAgentWorkspace() {
         </div>
       </main>
 
-      {/* =========================================================================
-          COLUMN C: RIGHT-SIDE CONTEXTUAL INSPECTOR
-          ========================================================================= */}
+      {/* COLUMN C: RIGHT-SIDE PROJECT CONTEXT INSPECTOR */}
       {inspectorOpen && (
         <>
           <div
-            className="md:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-40"
+            className="md:hidden fixed inset-0 bg-black/65 backdrop-blur-sm z-40"
             onClick={() => setInspectorOpen(false)}
           />
-          <aside className="fixed inset-y-0 right-0 w-[340px] max-w-[85vw] md:static border-l border-[#152338] bg-[#070C16] flex flex-col justify-between overflow-y-auto z-50 md:z-20 shadow-2xl md:shadow-none shrink-0">
+          <div className="fixed inset-y-0 right-0 md:static z-50 md:z-20 flex">
             <ProjectContextInspector
               activeProject={activeProject}
               selectedTask={selectedTask}
               workers={workers}
+              tasks={tasks}
+              fileTree={fileTree}
+              loadingFiles={loadingFiles}
+              selectedFilePath={selectedFilePath}
               selectedModel={selectedModel}
               onClose={() => setInspectorOpen(false)}
-              onSelectFile={handleSelectFile}
+              onSelectFile={rel => handleSelectFile(rel, false)}
+              onSelectTask={taskId => {
+                setSelectedTaskId(taskId);
+                setActiveNav('workspace');
+                setWorkspaceTab('tasks');
+              }}
+              onViewAllFiles={() => setActiveNav('files')}
+              onViewAllActivity={() => setActiveNav('tasks')}
             />
-          </aside>
+          </div>
         </>
+      )}
+
+      {/* MODAL: PROJECT FILE PICKER (FOR COMPOSER SCOPE) */}
+      {showFilePickerModal && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-[#0D1028] border border-[#323C7A] rounded-2xl p-5 max-w-lg w-full space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#232954]">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <FileCode2 className="w-4 h-4 text-[#818CF8]" />
+                <span>Select Target File from Project</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFilePickerModal(false)}
+                className="text-[#7E88B8] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#7E88B8]" />
+              <input
+                type="text"
+                value={filePickerQuery}
+                onChange={e => setFilePickerQuery(e.target.value)}
+                placeholder="Filter project files..."
+                className="w-full pl-9 pr-3 py-2 bg-[#121638] border border-[#262E5E] rounded-xl text-xs text-white focus:outline-none focus:border-[#6D5DFB]"
+              />
+            </div>
+
+            <div className="max-h-72 overflow-y-auto space-y-1">
+              {flattenedFiles
+                .filter(f => !filePickerQuery || f.relativePath.toLowerCase().includes(filePickerQuery.toLowerCase()))
+                .map(f => (
+                  <button
+                    key={f.relativePath}
+                    type="button"
+                    onClick={() => {
+                      handleSelectFile(f.relativePath, false);
+                      setShowFilePickerModal(false);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#121638] hover:bg-[#1E2556] border border-transparent hover:border-[#3E4A96] text-xs text-left transition cursor-pointer"
+                  >
+                    <span className="font-mono text-white truncate">{f.relativePath}</span>
+                    <span className="text-[11px] font-mono text-[#7E88B8] shrink-0 pl-2">
+                      {f.sizeBytes ? `${(f.sizeBytes / 1024).toFixed(1)} KB` : ''}
+                    </span>
+                  </button>
+                ))}
+              {flattenedFiles.length === 0 && (
+                <div className="py-6 text-center text-xs text-[#7E88B8]">No project files indexed.</div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* MODAL: REGISTER NEW PROJECT WORKSPACE */}
       {showAddProjectModal && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-[#0b101c] border border-neutral-800 rounded-xl p-6 max-w-md w-full space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
+          <div className="bg-[#0D1028] border border-[#323C7A] rounded-2xl p-6 max-w-md w-full space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-[#232954]">
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <FolderPlus className="w-4 h-4 text-cyan-400" /> Register Local Project Folder
+                <FolderPlus className="w-4 h-4 text-[#818CF8]" /> Register Local Project Folder
               </h3>
               <button
+                type="button"
                 onClick={() => setShowAddProjectModal(false)}
-                className="text-neutral-400 hover:text-white"
+                className="text-[#7E88B8] hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1243,37 +1924,37 @@ export default function JarvisAgentWorkspace() {
 
             <form onSubmit={handleAddProject} className="space-y-3 font-mono text-xs">
               <div>
-                <label className="block text-neutral-400 mb-1">PROJECT NAME</label>
+                <label className="block text-[#A5B4FC] mb-1">PROJECT NAME</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. ERP Kayu"
                   value={newProjectName}
                   onChange={e => setNewProjectName(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#070b13] border border-neutral-800 rounded text-neutral-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 bg-[#121638] border border-[#262E5E] rounded-xl text-white focus:outline-none focus:border-[#6D5DFB]"
                 />
               </div>
 
               <div>
-                <label className="block text-neutral-400 mb-1">CANONICAL FOLDER PATH</label>
+                <label className="block text-[#A5B4FC] mb-1">CANONICAL FOLDER PATH</label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. D:\Projects\ERP-Kayu"
                   value={newProjectPath}
                   onChange={e => setNewProjectPath(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#070b13] border border-neutral-800 rounded text-neutral-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 bg-[#121638] border border-[#262E5E] rounded-xl text-white focus:outline-none focus:border-[#6D5DFB]"
                 />
               </div>
 
               <div>
-                <label className="block text-neutral-400 mb-1">DESCRIPTION (OPTIONAL)</label>
+                <label className="block text-[#A5B4FC] mb-1">DESCRIPTION (OPTIONAL)</label>
                 <input
                   type="text"
                   placeholder="e.g. Core manufacturing inventory module"
                   value={newProjectDesc}
                   onChange={e => setNewProjectDesc(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#070b13] border border-neutral-800 rounded text-neutral-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 bg-[#121638] border border-[#262E5E] rounded-xl text-white focus:outline-none focus:border-[#6D5DFB]"
                 />
               </div>
 
@@ -1281,13 +1962,13 @@ export default function JarvisAgentWorkspace() {
                 <button
                   type="button"
                   onClick={() => setShowAddProjectModal(false)}
-                  className="px-4 py-1.5 text-neutral-400 hover:text-neutral-200 text-xs"
+                  className="px-4 py-1.5 text-[#8B97C7] hover:text-white text-xs cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-xs font-semibold transition"
+                  className="px-4 py-1.5 bg-gradient-to-r from-[#5B54F1] to-[#7C3AED] hover:brightness-110 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
                 >
                   Register Workspace
                 </button>

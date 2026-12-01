@@ -255,6 +255,21 @@ export class TaskStore {
     return task;
   }
 
+  public static async saveTaskResult(
+    taskId: string,
+    result: NonNullable<JarvisTask['result']>
+  ): Promise<void> {
+    this.ensureInitialized();
+    const task = this.tasks.get(taskId);
+    if (!task) {
+      throw new Error(`Task with id '${taskId}' not found.`);
+    }
+    task.result = result;
+    task.updatedAt = new Date().toISOString();
+    this.tasks.set(taskId, task);
+    this.persist();
+  }
+
   public static async appendLog(taskId: string, log: TaskLogEntry): Promise<void> {
     this.ensureInitialized();
     const task = this.tasks.get(taskId);

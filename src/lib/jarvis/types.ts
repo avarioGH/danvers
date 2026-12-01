@@ -70,6 +70,10 @@ export interface JarvisTask {
   result?: {
     success: boolean;
     summary: string;
+    proposedPlan?: string[];
+    findings?: string[];
+    modelUsed?: string;
+    durationMs?: number;
     diff?: string;
     artifacts?: string[];
     changedFiles?: string[];

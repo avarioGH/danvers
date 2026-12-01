@@ -1,17 +1,24 @@
 import React from 'react';
 import {
-  X, Layers, FileCode2, ListTodo, ShieldAlert,
-  Server, FolderGit2, ShieldCheck, ArrowLeft,
-  Terminal, ChevronDown
+  Sparkles,
+  Terminal,
+  FolderGit2,
+  FileCode2,
+  ListTodo,
+  ShieldAlert,
+  Server,
+  ShieldCheck,
+  X,
+  Layers
 } from 'lucide-react';
-import Link from 'next/link';
 import { Project } from '@/lib/jarvis/types';
+import type { JarvisNavTab } from './SidebarNavigation';
 
 interface ResponsiveNavigationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  activeNav: string;
-  setActiveNav: (nav: any) => void;
+  activeNav: JarvisNavTab;
+  setActiveNav: (nav: JarvisNavTab) => void;
   tasksCount: number;
   pendingApprovalsCount: number;
   workersCount: number;
@@ -34,18 +41,23 @@ export const ResponsiveNavigationDrawer: React.FC<ResponsiveNavigationDrawerProp
 }) => {
   if (!isOpen) return null;
 
-  const navItems = [
-    { id: 'workspace', label: 'Agent Workspace', icon: Layers },
+  const navItems: Array<{
+    id: JarvisNavTab;
+    label: string;
+    badge?: boolean;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'workspace', label: 'Agent Workspace', icon: Sparkles },
     { id: 'files', label: 'File Explorer', icon: FileCode2 },
     { id: 'tasks', label: `Directives (${tasksCount})`, icon: ListTodo },
     {
       id: 'approvals',
       label: `Approvals (${pendingApprovalsCount})`,
-      icon: ShieldAlert,
-      badge: pendingApprovalsCount > 0
+      badge: pendingApprovalsCount > 0,
+      icon: ShieldAlert
     },
     { id: 'workers', label: `Workers (${workersCount})`, icon: Server },
-    { id: 'projects', label: 'Sandbox Repos', icon: FolderGit2 },
+    { id: 'projects', label: `Sandbox Repos (${projects.length})`, icon: Layers },
     { id: 'ops', label: 'Ops & Security Audit', icon: ShieldCheck }
   ];
 
@@ -57,50 +69,58 @@ export const ResponsiveNavigationDrawer: React.FC<ResponsiveNavigationDrawerProp
         onClick={onClose}
       />
 
-      {/* Drawer Body */}
-      <div className="relative w-72 max-w-[80vw] bg-[#090d18] border-r border-neutral-800 h-full flex flex-col justify-between z-10 p-4 shadow-2xl">
-        <div className="space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-neutral-800/80">
+      {/* Drawer Panel */}
+      <div className="relative w-[280px] max-w-[82vw] bg-[#0D1028] border-r border-[#232954] flex flex-col justify-between h-full p-4 z-50 text-[#CBD5E1]">
+        <div className="space-y-4 overflow-y-auto">
+          {/* Header */}
+          <div className="flex items-center justify-between pb-3 border-b border-[#1E244D]">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-cyan-950/50 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#6D5DFB] to-[#4338CA] border border-[#818CF8]/40 flex items-center justify-center text-white">
                 <Terminal className="w-4 h-4" />
               </div>
-              <span className="font-bold text-xs tracking-wide text-white">DANVERS JARVIS</span>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-xs text-white">DANVERS JARVIS</span>
+                  <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-[#2E2B6B] text-[#C4B5FD]">
+                    v2.4
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#7E88B8]">Virtual AI Operating System</span>
+              </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="p-1 rounded text-neutral-400 hover:text-white transition"
-              aria-label="Close Navigation"
+              className="p-1.5 rounded-lg text-[#7E88B8] hover:text-white hover:bg-[#19204A]"
+              aria-label="Close navigation menu"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          {/* Active Workspace Select */}
+          {/* Project Selector */}
           <div className="space-y-1.5">
-            <label className="text-[10px] uppercase font-mono tracking-wider text-neutral-400 font-semibold">
-              Active Workspace
-            </label>
+            <span className="text-[11px] font-mono text-[#7E88B8] uppercase">Active Project</span>
             <div className="relative">
+              <FolderGit2 className="w-4 h-4 text-[#818CF8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <select
                 value={selectedProjectId}
                 onChange={e => {
                   setSelectedProjectId(e.target.value);
                   onClose();
                 }}
-                className="w-full pl-3 pr-8 py-2 bg-[#050811] border border-neutral-800 rounded-lg text-xs text-neutral-200 focus:outline-none focus:border-cyan-500 font-mono truncate"
+                className="w-full bg-[#151A3E] border border-[#2C356E] rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-[#6D5DFB]"
               >
                 {projects.map(p => (
-                  <option key={p.id} value={p.rootPath}>
+                  <option key={p.id} value={p.rootPath} className="bg-[#111536]">
                     {p.name}
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3.5 h-3.5 absolute right-2.5 top-3 text-neutral-500 pointer-events-none" />
             </div>
           </div>
 
-          {/* Nav Items */}
+          {/* Navigation Items */}
           <nav className="space-y-1 pt-1">
             {navItems.map(item => {
               const Icon = item.icon;
@@ -108,20 +128,23 @@ export const ResponsiveNavigationDrawer: React.FC<ResponsiveNavigationDrawerProp
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => {
                     setActiveNav(item.id);
                     onClose();
                   }}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition ${
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-[13px] transition cursor-pointer ${
                     isActive
-                      ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/30'
-                      : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/40'
+                      ? 'bg-gradient-to-r from-[#5B54F1] to-[#4F46E5] text-white font-semibold shadow-md'
+                      : 'text-[#9CA3D8] hover:text-white hover:bg-[#161C42]'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-cyan-400' : 'text-neutral-500'}`} />
-                  <span className="truncate">{item.label}</span>
+                  <div className="flex items-center gap-2.5">
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-[#7E88B8]'}`} />
+                    <span>{item.label}</span>
+                  </div>
                   {item.badge && (
-                    <span className="ml-auto w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
                   )}
                 </button>
               );
@@ -129,13 +152,9 @@ export const ResponsiveNavigationDrawer: React.FC<ResponsiveNavigationDrawerProp
           </nav>
         </div>
 
-        <div className="pt-4 border-t border-neutral-800/80 space-y-2">
-          <Link
-            href="/dashboard"
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-mono bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Return to Main OS
-          </Link>
+        {/* Footer */}
+        <div className="pt-3 border-t border-[#1E244D] text-[11px] text-[#7E88B8] font-mono">
+          <span>DANVERS JARVIS v2.4 • Control Core</span>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Task } from '@/lib/jarvis/types';
+import { Check, Loader2, Circle, XCircle } from 'lucide-react';
 
 interface TaskLifecycleProps {
   task: Task;
@@ -7,19 +8,19 @@ interface TaskLifecycleProps {
 
 export const TaskLifecycle: React.FC<TaskLifecycleProps> = ({ task }) => {
   const steps = [
-    { key: 'queued', label: 'Queued', time: new Date(task.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
-    { key: 'planning', label: 'Planning', time: '—' },
-    { key: 'executing', label: 'Executing', time: '—' },
-    { key: 'testing', label: 'Testing', time: '—' },
-    { key: 'awaiting_approval', label: 'Awaiting Approval', time: '—' },
-    { key: 'completed', label: 'Completed', time: '—' }
+    { key: 'queued', label: 'Queued' },
+    { key: 'planning', label: 'Planning' },
+    { key: 'executing', label: 'Executing' },
+    { key: 'testing', label: 'Testing' },
+    { key: 'awaiting_approval', label: 'Awaiting Approval' },
+    { key: 'completed', label: 'Completed' }
   ];
 
-  // Helper to map status to step state
   const getStepState = (stepKey: string) => {
-    if (task.status === 'failed') {
+    if (task.status === 'failed' || task.status === 'cancelled') {
       if (stepKey === 'queued') return 'done';
-      return 'failed';
+      if (stepKey === 'executing') return 'failed';
+      return 'inactive';
     }
 
     const stateMap: Record<string, number> = {
@@ -35,69 +36,54 @@ export const TaskLifecycle: React.FC<TaskLifecycleProps> = ({ task }) => {
     const currentIdx = stateMap[task.status] ?? 0;
     const stepIdx = steps.findIndex(s => s.key === stepKey);
 
+    if (task.status === 'succeeded') return 'done';
     if (currentIdx === stepIdx) return 'active';
     if (currentIdx > stepIdx) return 'done';
     return 'inactive';
   };
 
   return (
-    <div className="py-2 overflow-x-auto">
-      <div className="flex items-center min-w-[620px] justify-between">
-        {steps.map((step, idx) => {
-          const state = getStepState(step.key);
-          const isDone = state === 'done';
-          const isActive = state === 'active';
-          const isFailed = state === 'failed';
+    <div className="flex items-center gap-2 overflow-x-auto py-1">
+      {steps.map((step, idx) => {
+        const state = getStepState(step.key);
+        const isDone = state === 'done';
+        const isActive = state === 'active';
+        const isFailed = state === 'failed';
 
-          return (
-            <React.Fragment key={step.key}>
-              <div className="flex items-center gap-2.5 shrink-0">
-                {/* Circle step indicator */}
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center transition-all ${
-                    isActive
-                      ? 'border-2 border-[#38BDF8] bg-[#0C2442] shadow-sm shadow-cyan-500/30'
-                      : isDone
-                      ? 'border border-[#059669] bg-[#064E3B] text-[#34D399]'
-                      : isFailed
-                      ? 'border border-[#DC2626] bg-[#450A0A] text-[#F87171]'
-                      : 'border border-[#1E385C] bg-[#0A1628]'
-                  }`}
-                >
-                  {isDone ? (
-                    <div className="w-2 h-2 rounded-full bg-[#10B981]" />
-                  ) : isActive ? (
-                    <div className="w-2 h-2 rounded-full bg-[#38BDF8] animate-pulse" />
-                  ) : null}
-                </div>
-
-                {/* Step label and metadata */}
-                <div className="flex flex-col">
-                  <span
-                    className={`text-xs font-medium font-sans ${
-                      isActive ? 'text-[#38BDF8] font-semibold' : isDone ? 'text-white' : 'text-[#627D98]'
-                    }`}
-                  >
-                    {step.label}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#486581]">
-                    {isActive || isDone ? step.time : '—'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Connecting line between stages */}
-              {idx < steps.length - 1 && (
-                <div
-                  className={`flex-1 h-[1px] mx-3 ${
-                    isDone ? 'bg-[#059669]/60' : 'bg-[#152B47]'
-                  }`}
-                />
+        return (
+          <React.Fragment key={step.key}>
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border transition ${
+                isActive
+                  ? 'bg-[#262E69] text-[#E0E7FF] border-[#818CF8]/70 shadow-[0_0_12px_rgba(129,140,248,0.25)]'
+                  : isDone
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : isFailed
+                  ? 'bg-red-500/10 text-red-300 border-red-500/30'
+                  : 'bg-[#121636] text-[#7E88B8] border-[#242B59]'
+              }`}
+            >
+              {isDone ? (
+                <Check className="w-3 h-3 text-emerald-400" />
+              ) : isActive ? (
+                <Loader2 className="w-3 h-3 text-[#818CF8] animate-spin" />
+              ) : isFailed ? (
+                <XCircle className="w-3 h-3 text-red-400" />
+              ) : (
+                <Circle className="w-2.5 h-2.5 text-[#586294]" />
               )}
-            </React.Fragment>
-          );
-        })}
-      </div>
+              <span>{step.label}</span>
+            </div>
+            {idx < steps.length - 1 && (
+              <div
+                className={`w-3 h-[1px] shrink-0 ${
+                  isDone ? 'bg-emerald-500/40' : 'bg-[#252D5C]'
+                }`}
+              />
+            )}
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 };

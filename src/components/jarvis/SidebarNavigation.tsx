@@ -12,15 +12,19 @@ import {
   PanelLeft,
   ChevronDown,
   Monitor,
-  Laptop
+  Laptop,
+  Plus,
+  Layers
 } from 'lucide-react';
 import { Project } from '@/lib/jarvis/types';
+
+export type JarvisNavTab = 'workspace' | 'files' | 'tasks' | 'approvals' | 'workers' | 'projects' | 'ops';
 
 interface SidebarNavigationProps {
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
-  activeNav: string;
-  setActiveNav: (nav: any) => void;
+  activeNav: JarvisNavTab;
+  setActiveNav: (nav: JarvisNavTab) => void;
   tasksCount: number;
   pendingApprovalsCount: number;
   workersCount: number;
@@ -46,177 +50,191 @@ export const SidebarNavigation: React.FC<SidebarNavigationProps> = ({
   selectedProjectId,
   setSelectedProjectId,
   activeProject,
+  onOpenAddProjectModal,
   windowsWorkerStatus = 'offline',
   windowsWorkerId,
   vpsWorkerCount = 1
 }) => {
-  const navItems = [
+  const navItems: Array<{
+    id: JarvisNavTab;
+    label: string;
+    desc?: string;
+    badge?: boolean;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
     {
       id: 'workspace',
       label: 'Agent Workspace',
-      desc: 'Plan, code, test, and ship',
       icon: Sparkles
     },
     {
       id: 'files',
       label: 'File Explorer',
-      desc: 'Browse project files',
       icon: FileCode2
     },
     {
       id: 'tasks',
       label: `Directives (${tasksCount})`,
-      desc: 'Saved instructions',
       icon: ListTodo
     },
     {
       id: 'approvals',
       label: `Approvals (${pendingApprovalsCount})`,
-      desc: 'Review and merge',
-      icon: ShieldAlert,
-      badge: pendingApprovalsCount > 0
+      badge: pendingApprovalsCount > 0,
+      icon: ShieldAlert
     },
     {
       id: 'workers',
       label: `Workers (${workersCount})`,
-      desc: 'Manage workers',
       icon: Server
     },
     {
       id: 'projects',
-      label: 'Sandbox Repos',
-      desc: 'Isolated environments',
-      icon: FolderGit2
+      label: `Sandbox Repos (${projects.length})`,
+      icon: Layers
     },
     {
       id: 'ops',
       label: 'Ops & Security Audit',
-      desc: 'Monitor, diagnose, and secure',
+      desc: 'System logs, access, and scans',
       icon: ShieldCheck
     }
   ];
 
+  const allOperational = windowsWorkerStatus === 'online';
+
   return (
     <aside
-      className={`hidden md:flex flex-col justify-between shrink-0 border-r border-[#152338] bg-[#070C16] text-[#A5B7CD] transition-all duration-200 z-30 select-none ${
-        sidebarOpen ? 'w-[276px] min-w-[276px]' : 'w-16 min-w-16'
+      className={`hidden md:flex flex-col justify-between shrink-0 border-r border-[#232954] bg-[#0D1028] text-[#A5B4FC] transition-all duration-200 z-30 select-none relative overflow-hidden ${
+        sidebarOpen ? 'w-[260px] min-w-[260px]' : 'w-[68px] min-w-[68px]'
       }`}
     >
-      <div className="flex flex-col flex-1 overflow-hidden">
-        {/* Brand & Collapse Header */}
-        <div className="flex items-center justify-between h-14 px-4 border-b border-[#152338]/80 shrink-0">
+      {/* Top Brand + Workspace + Nav */}
+      <div className="flex flex-col flex-1 min-h-0 relative z-10">
+        {/* Brand Header */}
+        <div className="flex items-center justify-between h-14 px-3.5 border-b border-[#1E244D] shrink-0">
           {sidebarOpen ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#0F223D] border border-[#1E4976] flex items-center justify-center text-[#22D3EE] shadow-inner shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#6D5DFB] to-[#4338CA] border border-[#818CF8]/40 flex items-center justify-center text-white shadow-[0_0_16px_rgba(109,93,251,0.4)] shrink-0">
                 <Terminal className="w-4 h-4 stroke-[2.2]" />
               </div>
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-semibold text-xs text-white tracking-wide font-sans">
+                  <span className="font-bold text-xs text-white tracking-wide font-sans truncate">
                     DANVERS JARVIS
                   </span>
-                  <span className="text-[10px] font-mono px-1 py-0.2 rounded bg-[#0A2540] text-[#38BDF8] border border-[#164E63] font-semibold leading-tight">
-                    v1.0
+                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-[#2E2B6B] text-[#C4B5FD] border border-[#4F46E5]/50 font-semibold leading-none">
+                    v2.4
                   </span>
                 </div>
-                <span className="text-[11px] text-[#627D98] truncate leading-tight mt-0.5">
-                  Personal AI Operating System
+                <span className="text-[11px] text-[#7E88B8] truncate leading-tight mt-0.5">
+                  Virtual AI Operating System
                 </span>
               </div>
             </div>
           ) : (
-            <div className="mx-auto w-8 h-8 rounded-lg bg-[#0F223D] border border-[#1E4976] flex items-center justify-center text-[#22D3EE]">
+            <div className="mx-auto w-8 h-8 rounded-xl bg-gradient-to-br from-[#6D5DFB] to-[#4338CA] border border-[#818CF8]/40 flex items-center justify-center text-white">
               <Terminal className="w-4 h-4" />
             </div>
           )}
 
           <button
+            type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1 rounded text-[#627D98] hover:text-white hover:bg-[#131F33] transition"
+            className="p-1.5 rounded-lg text-[#7E88B8] hover:text-white hover:bg-[#19204A] transition cursor-pointer shrink-0"
             title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
             aria-label="Toggle Sidebar"
           >
-            {sidebarOpen ? (
-              <PanelLeftClose className="w-4 h-4" />
-            ) : (
-              <PanelLeft className="w-4 h-4" />
-            )}
+            {sidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        {/* Project Context / Workspace Selector Card */}
+        {/* Active Workspace Selector Card */}
         {sidebarOpen && (
-          <div className="p-3">
-            <div className="relative group">
-              <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#0B1526] border border-[#1A2C46] hover:border-[#253E63] transition cursor-pointer">
-                <div className="w-7 h-7 rounded-lg bg-[#10243E] border border-[#1D3E64] flex items-center justify-center text-[#38BDF8] shrink-0">
-                  <FolderGit2 className="w-3.5 h-3.5" />
+          <div className="px-3 pt-3 pb-2 shrink-0">
+            <div className="flex items-center gap-1.5 p-2 rounded-xl bg-[#151A3E] border border-[#2C356E] hover:border-[#4F46E5]/70 transition">
+              <div className="relative flex-1 flex items-center gap-2.5 min-w-0 cursor-pointer group">
+                <div className="w-8 h-8 rounded-lg bg-[#232A63] border border-[#3E4A96] flex items-center justify-center text-[#A5B4FC] shrink-0">
+                  <FolderGit2 className="w-4 h-4 text-[#818CF8]" />
                 </div>
                 <div className="flex flex-col min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-white truncate">
+                  <span className="text-xs font-semibold text-white truncate font-sans">
                     {activeProject?.name || 'Disposable E2E Test Project'}
                   </span>
-                  <span className="text-[10px] font-mono text-[#627D98] truncate" title={activeProject?.rootPath}>
-                    {activeProject?.rootPath || 'D:\\Danvers\\workspaces\\dispo...'}
+                  <span
+                    className="text-[11px] text-[#7E88B8] truncate"
+                    title={activeProject?.rootPath}
+                  >
+                    {activeProject?.description || activeProject?.rootPath || 'Isolated agent sandbox'}
                   </span>
                 </div>
-                <ChevronDown className="w-3.5 h-3.5 text-[#627D98] group-hover:text-[#9FB3C8] shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-[#7E88B8] group-hover:text-white shrink-0" />
+                <select
+                  value={selectedProjectId}
+                  onChange={e => setSelectedProjectId(e.target.value)}
+                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                  title="Switch active project workspace"
+                  aria-label="Active workspace selector"
+                >
+                  {projects.map(p => (
+                    <option key={p.id} value={p.rootPath} className="bg-[#111536] text-white">
+                      {p.name} ({p.rootPath})
+                    </option>
+                  ))}
+                </select>
               </div>
-
-              {/* Underlying select for accessibility and function */}
-              <select
-                value={selectedProjectId}
-                onChange={e => setSelectedProjectId(e.target.value)}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                title="Change active project workspace"
+              <button
+                type="button"
+                onClick={onOpenAddProjectModal}
+                className="p-1.5 rounded-lg text-[#9CA3D8] hover:text-white hover:bg-[#242C66] border border-transparent hover:border-[#3E4A96] transition cursor-pointer shrink-0"
+                title="Register local workspace"
+                aria-label="Register new workspace"
               >
-                {projects.map(p => (
-                  <option key={p.id} value={p.rootPath} className="bg-[#0B1526] text-white">
-                    {p.name} ({p.rootPath})
-                  </option>
-                ))}
-              </select>
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
         )}
 
-        {/* Main Navigation Items */}
-        <nav className="px-2 py-1 space-y-1 flex-1 overflow-y-auto">
+        {/* Navigation Links */}
+        <nav className="px-3 py-1.5 space-y-1 flex-1 overflow-y-auto">
           {navItems.map(item => {
             const Icon = item.icon;
             const isActive = activeNav === item.id;
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => setActiveNav(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition relative ${
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition cursor-pointer relative ${
                   isActive
-                    ? 'bg-[#0E2038] text-white border border-[#1E4273] shadow-sm'
-                    : 'text-[#829AB1] hover:text-white hover:bg-[#0B1424] border border-transparent'
+                    ? 'bg-gradient-to-r from-[#5B54F1] via-[#635BFF] to-[#4F46E5] text-white font-semibold shadow-[0_4px_18px_rgba(99,91,255,0.35)] border border-[#818CF8]/40'
+                    : 'text-[#9CA3D8] hover:text-white hover:bg-[#161C42] border border-transparent'
                 }`}
                 title={!sidebarOpen ? item.label : undefined}
               >
-                <div
-                  className={`w-5 h-5 flex items-center justify-center shrink-0 ${
-                    isActive ? 'text-[#38BDF8]' : 'text-[#627D98]'
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive ? 'text-white' : 'text-[#7E88B8]'
                   }`}
-                >
-                  <Icon className="w-4 h-4" />
-                </div>
-
+                />
                 {sidebarOpen && (
                   <div className="flex flex-col min-w-0 flex-1">
-                    <div className="flex items-center justify-between">
-                      <span className={`text-xs ${isActive ? 'font-semibold text-white' : 'font-medium'}`}>
-                        {item.label}
-                      </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] truncate">{item.label}</span>
                       {item.badge && (
-                        <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-2 shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
                       )}
                     </div>
-                    <span className="text-[10px] text-[#486581] truncate leading-tight mt-0.5">
-                      {item.desc}
-                    </span>
+                    {item.desc && (
+                      <span
+                        className={`text-[11px] truncate leading-tight mt-0.5 ${
+                          isActive ? 'text-indigo-100/80' : 'text-[#6772A4]'
+                        }`}
+                      >
+                        {item.desc}
+                      </span>
+                    )}
                   </div>
                 )}
               </button>
@@ -225,71 +243,94 @@ export const SidebarNavigation: React.FC<SidebarNavigationProps> = ({
         </nav>
       </div>
 
-      {/* Bottom System Status Section */}
-      <div className="p-3 border-t border-[#152338]/80 bg-[#060A13] shrink-0">
-        {sidebarOpen ? (
-          <div className="space-y-2.5">
-            <div className="flex items-center gap-2 px-1">
-              <span className="text-[11px] font-medium text-[#829AB1]">System Status</span>
-            </div>
-            <div className="flex items-center gap-2 px-1 text-[11px] text-[#34D399]">
-              <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
-              <span className="font-medium">All Systems Operational</span>
-            </div>
-
-            {/* Windows Local Status Card */}
-            <div className="p-2.5 rounded-xl bg-[#091120] border border-[#152742] flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-6 h-6 rounded-md bg-[#0F223D] border border-[#1E3A5F] flex items-center justify-center text-[#38BDF8] shrink-0">
-                  <Laptop className="w-3.5 h-3.5" />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-white truncate">Windows Local</span>
-                  <span className="text-[10px] font-mono text-[#627D98] truncate" title={windowsWorkerId || 'Local worker'}>
-                    {windowsWorkerId ? `${windowsWorkerId.slice(0, 14)}...` : 'pc_worker_local'}
-                  </span>
-                </div>
-              </div>
-              <span
-                className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded tracking-wide ${
-                  windowsWorkerStatus === 'online'
-                    ? 'bg-[#064E3B]/60 text-[#34D399] border border-[#059669]/60'
-                    : 'bg-[#3F1219]/60 text-[#F87171] border border-[#DC2626]/40'
-                }`}
-              >
-                {windowsWorkerStatus === 'online' ? 'ONLINE' : 'OFFLINE'}
-              </span>
-            </div>
-
-            {/* VPS Status Card */}
-            <div className="p-2.5 rounded-xl bg-[#091120] border border-[#152742] flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-6 h-6 rounded-md bg-[#0F223D] border border-[#1E3A5F] flex items-center justify-center text-[#38BDF8] shrink-0">
-                  <Server className="w-3.5 h-3.5" />
-                </div>
-                <div className="flex flex-col min-w-0">
-                  <span className="text-xs font-semibold text-white truncate">VPS (Contabo)</span>
-                  <span className="text-[10px] font-mono text-[#627D98] truncate">
-                    {vpsWorkerCount} server{vpsWorkerCount > 1 ? 's' : ''} active
-                  </span>
-                </div>
-              </div>
-              <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded bg-[#064E3B]/60 text-[#34D399] border border-[#059669]/60 tracking-wide">
-                ONLINE
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col items-center gap-3 py-1">
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                windowsWorkerStatus === 'online' ? 'bg-[#10B981]' : 'bg-[#EF4444]'
-              }`}
-              title={`Windows Local: ${windowsWorkerStatus}`}
+      {/* Bottom Cosmic Horizon Artwork + System Status */}
+      <div className="relative shrink-0 mt-auto">
+        {sidebarOpen && (
+          <div className="relative h-28 w-full overflow-hidden pointer-events-none select-none -mb-3">
+            <img
+              src="/jarvis/sidebar-horizon.png"
+              alt=""
+              className="w-full h-full object-cover opacity-80"
             />
-            <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]" title="VPS: ONLINE" />
+            <div className="absolute inset-0 bg-gradient-to-b from-[#0D1028] via-transparent to-[#0D1028]" />
           </div>
         )}
+
+        <div className="p-3 relative z-10 bg-[#0D1028]/90 border-t border-[#1E244D]">
+          {sidebarOpen ? (
+            <div className="rounded-xl bg-[#111536]/95 border border-[#252D5C] p-3 space-y-2.5 shadow-lg">
+              <div className="space-y-1">
+                <div className="text-xs font-semibold text-white">System Status</div>
+                <div
+                  className={`flex items-center gap-1.5 text-[11px] font-medium ${
+                    allOperational ? 'text-emerald-400' : 'text-amber-400'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      allOperational ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    {allOperational ? 'All Systems Operational' : 'Check Worker Connectivity'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-1 border-t border-[#1E2550]">
+                {/* Windows Local Row */}
+                <div
+                  className="flex items-center justify-between text-xs py-1"
+                  title={windowsWorkerId ? `Worker ID: ${windowsWorkerId}` : 'Windows Local Worker'}
+                >
+                  <div className="flex items-center gap-2 min-w-0 text-[#CBD5E1]">
+                    <Laptop className="w-3.5 h-3.5 text-[#818CF8] shrink-0" />
+                    <span className="truncate font-medium">Windows Local</span>
+                  </div>
+                  <span
+                    className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded uppercase tracking-wide ${
+                      windowsWorkerStatus === 'online'
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                        : windowsWorkerStatus === 'stale'
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                        : 'bg-red-500/15 text-red-400 border border-red-500/35'
+                    }`}
+                  >
+                    {windowsWorkerStatus === 'online'
+                      ? 'ONLINE'
+                      : windowsWorkerStatus === 'stale'
+                      ? 'STALE'
+                      : 'OFFLINE'}
+                  </span>
+                </div>
+
+                {/* VPS Row */}
+                <div className="flex items-center justify-between text-xs py-1">
+                  <div className="flex items-center gap-2 min-w-0 text-[#CBD5E1]">
+                    <Server className="w-3.5 h-3.5 text-[#818CF8] shrink-0" />
+                    <span className="truncate font-medium">VPS (Control Core)</span>
+                  </div>
+                  <span
+                    className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/35 uppercase tracking-wide"
+                    title={`${vpsWorkerCount} registered node(s)`}
+                  >
+                    ONLINE
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-2.5 py-1">
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  windowsWorkerStatus === 'online' ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+                }`}
+                title={`Windows Local: ${windowsWorkerStatus}`}
+              />
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" title="VPS: ONLINE" />
+            </div>
+          )}
+        </div>
       </div>
     </aside>
   );
