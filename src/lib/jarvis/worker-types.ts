@@ -9,7 +9,8 @@ export type WorkerCapability =
   | 'code_edit'
   | 'test_run'
   | 'security_audit'
-  | 'cleanup_proposal';
+  | 'cleanup_proposal'
+  | 'pc_action';
 
 export interface RemoteWorker {
   id: string;

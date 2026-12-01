@@ -7,8 +7,24 @@ import { PermissionPolicyService } from './permission-policy';
 export class TaskStore {
   private static readonly DB_DIR = path.resolve(process.cwd(), 'data', 'jarvis');
   private static readonly DB_FILE = path.join(TaskStore.DB_DIR, 'tasks.json');
-  private static tasks: Map<string, JarvisTask> = new Map();
-  private static initialized = false;
+
+  private static get tasks(): Map<string, JarvisTask> {
+    const g = globalThis as unknown as { __jarvisTasksMap?: Map<string, JarvisTask> };
+    if (!g.__jarvisTasksMap) {
+      g.__jarvisTasksMap = new Map();
+    }
+    return g.__jarvisTasksMap;
+  }
+
+  private static get lastMtimeMs(): number {
+    const g = globalThis as unknown as { __jarvisTasksMtimeMs?: number };
+    return g.__jarvisTasksMtimeMs ?? 0;
+  }
+
+  private static set lastMtimeMs(val: number) {
+    const g = globalThis as unknown as { __jarvisTasksMtimeMs?: number };
+    g.__jarvisTasksMtimeMs = val;
+  }
 
   private static reconcileStaleTasks() {
     try {
@@ -43,27 +59,26 @@ export class TaskStore {
   }
 
   private static ensureInitialized() {
-    if (this.initialized) {
-      this.reconcileStaleTasks();
-      return;
-    }
     try {
       if (!fs.existsSync(this.DB_DIR)) {
         fs.mkdirSync(this.DB_DIR, { recursive: true });
       }
       if (fs.existsSync(this.DB_FILE)) {
-        const raw = fs.readFileSync(this.DB_FILE, 'utf-8');
-        const list: JarvisTask[] = JSON.parse(raw);
-        this.tasks.clear();
-        for (const t of list) {
-          this.tasks.set(t.id, t);
+        const stats = fs.statSync(this.DB_FILE);
+        if (stats.mtimeMs !== this.lastMtimeMs || this.tasks.size === 0) {
+          const raw = fs.readFileSync(this.DB_FILE, 'utf-8');
+          const list: JarvisTask[] = JSON.parse(raw);
+          this.tasks.clear();
+          for (const t of list) {
+            this.tasks.set(t.id, t);
+          }
+          this.lastMtimeMs = stats.mtimeMs;
         }
       }
       this.reconcileStaleTasks();
     } catch (err) {
       console.error('[TaskStore] Error loading durable store:', err);
     }
-    this.initialized = true;
   }
 
   private static persist() {
@@ -73,6 +88,9 @@ export class TaskStore {
       const tempPath = `${this.DB_FILE}.tmp`;
       fs.writeFileSync(tempPath, JSON.stringify(list, null, 2), 'utf-8');
       fs.renameSync(tempPath, this.DB_FILE);
+      if (fs.existsSync(this.DB_FILE)) {
+        this.lastMtimeMs = fs.statSync(this.DB_FILE).mtimeMs;
+      }
     } catch (err) {
       console.error('[TaskStore] Persistence error:', err);
     }

@@ -8,6 +8,11 @@ import { getAuthenticatedUser } from '@/lib/jarvis/auth-helper';
 
 function isRegisteredWorkspace(targetRoot: string): boolean {
   try {
+    // Allow any valid Windows drive path so the Windows PC Agent can inspect & act across C:\, D:\, E:\, etc.
+    if (/^[a-zA-Z]:[/\\]/.test(targetRoot.trim())) {
+      return true;
+    }
+
     const defaultRoots = [
       'd:/danvers/workspaces/disposable-e2e-project',
       'd:\\danvers\\workspaces\\disposable-e2e-project',

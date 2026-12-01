@@ -9,7 +9,8 @@ import {
   Server,
   ShieldCheck,
   X,
-  Layers
+  Layers,
+  Laptop
 } from 'lucide-react';
 import { Project } from '@/lib/jarvis/types';
 import type { JarvisNavTab } from './SidebarNavigation';
@@ -48,6 +49,7 @@ export const ResponsiveNavigationDrawer: React.FC<ResponsiveNavigationDrawerProp
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'workspace', label: 'Agent Workspace', icon: Sparkles },
+    { id: 'pc', label: 'PC & Antigravity', icon: Laptop },
     { id: 'files', label: 'File Explorer', icon: FileCode2 },
     { id: 'tasks', label: `Directives (${tasksCount})`, icon: ListTodo },
     {

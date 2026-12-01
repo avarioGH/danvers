@@ -36,7 +36,13 @@ import {
   FlaskConical,
   RotateCcw,
   Ban,
-  Loader2
+  Loader2,
+  Laptop,
+  HardDrive,
+  ExternalLink,
+  Folder,
+  ArrowUp,
+  AppWindow
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -48,6 +54,7 @@ import { ExecutionLogPanel } from '@/components/jarvis/ExecutionLogPanel';
 import { ProjectContextInspector } from '@/components/jarvis/ProjectContextInspector';
 import { ResponsiveNavigationDrawer } from '@/components/jarvis/ResponsiveNavigationDrawer';
 import { Task, Project, WorkerTelemetry, ProviderStatus, FileTreeItem } from '@/lib/jarvis/types';
+import type { PcTelemetrySnapshot } from '@/lib/jarvis/pc-bridge';
 
 type WorkspaceSubTab = 'tasks' | 'diff' | 'tests' | 'security';
 type ThemeAccent = 'violet' | 'midnight';
@@ -72,6 +79,21 @@ export default function JarvisAgentWorkspace() {
   // Ops / Security Data
   const [opsData, setOpsData] = useState<any>(null);
   const [loadingOps, setLoadingOps] = useState(false);
+
+  // PC & Antigravity Control Hub States
+  const [pcTelemetry, setPcTelemetry] = useState<PcTelemetrySnapshot | null>(null);
+  const [pcBrowsePath, setPcBrowsePath] = useState('C:\\');
+  const [pcPathInput, setPcPathInput] = useState('C:\\');
+  const [pcDirItems, setPcDirItems] = useState<FileTreeItem[]>([]);
+  const [pcBrowseLoading, setPcBrowseLoading] = useState(false);
+  const [pcBrowseError, setPcBrowseError] = useState<string | null>(null);
+  const [pcPreviewFile, setPcPreviewFile] = useState<string | null>(null);
+  const [pcPreviewContent, setPcPreviewContent] = useState<string | null>(null);
+  const [pcPreviewLoading, setPcPreviewLoading] = useState(false);
+  const [pcAppSearch, setPcAppSearch] = useState('');
+  const [pcQuickLaunchInput, setPcQuickLaunchInput] = useState('');
+  const [pcActionLoading, setPcActionLoading] = useState<string | null>(null);
+  const [pcActionFeedback, setPcActionFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Backend Data States
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -155,11 +177,12 @@ export default function JarvisAgentWorkspace() {
   const fetchTelemetry = async () => {
     setIsRefreshing(true);
     try {
-      const [resTasks, resProjects, resModels, resWorkers] = await Promise.all([
+      const [resTasks, resProjects, resModels, resWorkers, resPc] = await Promise.all([
         fetch('/api/jarvis/tasks'),
         fetch('/api/jarvis/projects'),
         fetch('/api/jarvis/models'),
-        fetch('/api/jarvis/workers')
+        fetch('/api/jarvis/workers'),
+        fetch('/api/jarvis/pc?action=telemetry')
       ]);
 
       if (resTasks.ok) {
@@ -185,10 +208,96 @@ export default function JarvisAgentWorkspace() {
         const d = await resWorkers.json();
         setWorkers(d.workers || []);
       }
+
+      if (resPc.ok) {
+        const d = await resPc.json();
+        if (d.telemetry) {
+          setPcTelemetry(d.telemetry);
+        }
+      }
     } catch (err) {
       console.error('Failed to sync Jarvis workspace data:', err);
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const loadPcDirectory = async (dirPath: string) => {
+    const target = (dirPath || 'C:\\').trim();
+    setPcBrowseLoading(true);
+    setPcBrowseError(null);
+    setPcBrowsePath(target);
+    setPcPathInput(target);
+    try {
+      const res = await fetch(`/api/jarvis/pc?action=list_dir&path=${encodeURIComponent(target)}&depth=0`);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to read Windows directory.');
+      }
+      setPcDirItems(data.items || []);
+      if (data.path) {
+        setPcBrowsePath(data.path);
+        setPcPathInput(data.path);
+      }
+    } catch (err: unknown) {
+      setPcBrowseError((err as Error).message);
+      setPcDirItems([]);
+    } finally {
+      setPcBrowseLoading(false);
+    }
+  };
+
+  const readPcFileContent = async (fullPath: string) => {
+    setPcPreviewFile(fullPath);
+    setPcPreviewLoading(true);
+    setPcPreviewContent(null);
+    try {
+      const res = await fetch(`/api/jarvis/pc?action=read_file&path=${encodeURIComponent(fullPath)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setPcPreviewContent(`[Error: ${data.error || 'Unable to read file'}]`);
+      } else {
+        setPcPreviewContent(data.content ?? '');
+      }
+    } catch (err: unknown) {
+      setPcPreviewContent(`[Network Error: ${(err as Error).message}]`);
+    } finally {
+      setPcPreviewLoading(false);
+    }
+  };
+
+  const handleLaunchPcAction = async (
+    action: 'launch_app' | 'open_in_antigravity',
+    payload: { appQuery?: string; targetPath?: string; label?: string }
+  ) => {
+    const key = `${action}:${payload.appQuery || payload.targetPath || 'default'}`;
+    setPcActionLoading(key);
+    setPcActionFeedback(null);
+    try {
+      const res = await fetch('/api/jarvis/pc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          appQuery: payload.appQuery,
+          targetPath: payload.targetPath
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Command failed on Windows PC.');
+      }
+      setPcActionFeedback({
+        type: 'success',
+        text: data.data?.message || `Executed ${payload.label || action} on Windows PC.`
+      });
+    } catch (err: unknown) {
+      setPcActionFeedback({
+        type: 'error',
+        text: (err as Error).message
+      });
+    } finally {
+      setPcActionLoading(null);
     }
   };
 
@@ -248,6 +357,9 @@ export default function JarvisAgentWorkspace() {
   useEffect(() => {
     if ((activeNav === 'ops' || (activeNav === 'workspace' && workspaceTab === 'security')) && !opsData && !loadingOps) {
       fetchOpsDiagnostics();
+    }
+    if (activeNav === 'pc' && pcDirItems.length === 0 && !pcBrowseLoading) {
+      loadPcDirectory(pcBrowsePath);
     }
   }, [activeNav, workspaceTab]);
 
@@ -335,9 +447,16 @@ export default function JarvisAgentWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: modelOverride || selectedModel })
       });
+      const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const err = await res.json();
-        setSubmitFeedback({ type: 'error', text: err.error || 'Task execution failed.' });
+        setSubmitFeedback({ type: 'error', text: payload.error || 'Task execution failed.' });
+      } else if (payload.delegatedToWindowsWorker) {
+        setSubmitFeedback({
+          type: 'success',
+          text: 'Directive sent to Windows PC Agent — executing on your PC...'
+        });
+        setTimeout(fetchTelemetry, 2000);
+        setTimeout(fetchTelemetry, 4500);
       } else {
         setSubmitFeedback({ type: 'success', text: 'Directive executed successfully.' });
       }
@@ -349,11 +468,29 @@ export default function JarvisAgentWorkspace() {
     }
   };
 
-  // Submit & immediately run directive
+  // Submit & immediately run directive (with automatic Windows PC & Antigravity app intent detection)
   const handleCreateDirective = async (e: React.FormEvent) => {
     e.preventDefault();
     const resolvedTitle = directiveTitle.trim() || directiveDescription.trim().slice(0, 72);
     if (!resolvedTitle || !selectedProjectId) return;
+
+    const fullText = `${resolvedTitle} ${directiveDescription}`.trim();
+    const looksLikeAppOrAntigravityLaunch =
+      selectedTaskType === 'pc_action' ||
+      (/^(tolong\s+)?(coba\s+)?(mohon\s+)?(buka|bukakan|jalankan|nyalakan|open|launch|start)\b/i.test(resolvedTitle) &&
+        !/\b(file|code|bug|error|audit)\b/i.test(resolvedTitle)) ||
+      (/\b(antigravity|aplikasi)\b/i.test(fullText) && /\b(buka|bukakan|jalankan|open|launch|start)\b/i.test(fullText));
+
+    const effectiveTaskType: Task['type'] =
+      looksLikeAppOrAntigravityLaunch && selectedTaskType === 'code_read' ? 'pc_action' : selectedTaskType;
+    const effectiveWorkerId =
+      effectiveTaskType === 'pc_action' || /^[a-zA-Z]:[/\\]/.test(selectedProjectId)
+        ? 'pc_worker_local'
+        : selectedWorkerId;
+    const effectiveWorkspaceRoot =
+      effectiveTaskType === 'pc_action' && !/^[a-zA-Z]:[/\\]/.test(selectedProjectId)
+        ? pcTelemetry?.quickRoots?.[0]?.path || 'C:\\'
+        : selectedProjectId;
 
     setIsSubmitting(true);
     setSubmitFeedback(null);
@@ -365,13 +502,13 @@ export default function JarvisAgentWorkspace() {
         body: JSON.stringify({
           title: resolvedTitle,
           description: directiveDescription.trim(),
-          type: selectedTaskType,
-          permissionLevel: selectedTaskType === 'security_audit' ? 1 : selectedTaskType === 'code_edit' ? 2 : 1,
-          workerId: selectedWorkerId,
+          type: effectiveTaskType,
+          permissionLevel: effectiveTaskType === 'security_audit' ? 1 : effectiveTaskType === 'code_edit' ? 2 : 1,
+          workerId: effectiveWorkerId,
           scope: {
-            workspaceRoot: selectedProjectId,
+            workspaceRoot: effectiveWorkspaceRoot,
             allowedPaths: selectedFilePath ? [selectedFilePath] : [],
-            readOnly: selectedTaskType === 'code_read' || selectedTaskType === 'security_audit'
+            readOnly: effectiveTaskType === 'code_read' || effectiveTaskType === 'security_audit'
           }
         })
       });
@@ -1385,6 +1522,418 @@ export default function JarvisAgentWorkspace() {
             </div>
           )}
 
+          {/* TAB: PC & ANTIGRAVITY CONTROL HUB */}
+          {activeNav === 'pc' && (
+            <div className="w-full space-y-5">
+              {/* Top Hero Header */}
+              <div className="rounded-2xl border border-[#2D366E] bg-gradient-to-br from-[#14193D] via-[#1B2054] to-[#111536] p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xl">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#6D5DFB] to-[#4338CA] border border-[#A5B4FC]/40 flex items-center justify-center text-white shrink-0">
+                    <Laptop className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-lg sm:text-xl font-bold text-white">
+                        PC &amp; Antigravity Control Hub
+                      </h1>
+                      <span
+                        className={`text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border ${
+                          windowsWorkerState.state === 'online'
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                        }`}
+                      >
+                        {windowsWorkerState.state === 'online' ? 'PC AGENT ONLINE' : 'PC AGENT OFFLINE'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#B4BFE8] mt-1">
+                      {pcTelemetry
+                        ? `Connected to ${pcTelemetry.hostname} (${pcTelemetry.username}) • ${pcTelemetry.drives.length} drives & ${pcTelemetry.installedApps.length} desktop apps indexed`
+                        : 'Waiting for Windows PC Agent telemetry sync (scripts/run-windows-worker.mjs)...'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Quick Natural Command Input */}
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    if (!pcQuickLaunchInput.trim()) return;
+                    handleLaunchPcAction('launch_app', {
+                      appQuery: pcQuickLaunchInput.trim(),
+                      label: pcQuickLaunchInput.trim()
+                    });
+                    setPcQuickLaunchInput('');
+                  }}
+                  className="flex items-center gap-2 w-full lg:w-auto"
+                >
+                  <input
+                    type="text"
+                    value={pcQuickLaunchInput}
+                    onChange={e => setPcQuickLaunchInput(e.target.value)}
+                    placeholder="Ketik aplikasi / folder (e.g. Chrome, TATALORA)..."
+                    className="flex-1 lg:w-72 px-3.5 py-2 rounded-xl bg-[#0B0E26] border border-[#2D366E] focus:border-[#7C3AED] text-xs text-white placeholder-[#7E88B8] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!pcQuickLaunchInput.trim() || Boolean(pcActionLoading)}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#6D5DFB] to-[#7C3AED] hover:brightness-110 text-white text-xs font-semibold cursor-pointer disabled:opacity-45 shrink-0"
+                  >
+                    Buka di PC
+                  </button>
+                </form>
+              </div>
+
+              {pcActionFeedback && (
+                <div
+                  className={`px-4 py-3 rounded-xl text-xs border flex items-center justify-between ${
+                    pcActionFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/35 text-rose-300'
+                  }`}
+                >
+                  <span>{pcActionFeedback.text}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPcActionFeedback(null)}
+                    className="opacity-70 hover:opacity-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {/* CARD 1: GOOGLE ANTIGRAVITY INTEGRATION */}
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-xl bg-[#232A63] border border-[#4F46E5]/50 flex items-center justify-center text-[#C4B5FD]">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-white">Google Antigravity IDE Bridge</h2>
+                      <p className="text-xs font-mono text-[#7E88B8]">
+                        {pcTelemetry?.antigravity?.exePath || 'C:\\Users\\Billion\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleLaunchPcAction('open_in_antigravity', {
+                        targetPath: '',
+                        label: 'Google Antigravity'
+                      })
+                    }
+                    disabled={Boolean(pcActionLoading)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#5B54F1] to-[#7C3AED] hover:brightness-110 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Launch Antigravity</span>
+                  </button>
+                </div>
+
+                {/* Quick Open Workspaces in Antigravity */}
+                <div className="space-y-2">
+                  <div className="text-[11px] font-mono text-[#8B97C7] uppercase">
+                    Open Workspace Directly in Antigravity
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {(pcTelemetry?.antigravity?.recentWorkspaces || []).map(wsPath => (
+                      <div
+                        key={wsPath}
+                        className="p-3 rounded-xl bg-[#121638] border border-[#262E5E] flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {wsPath.split('\\').pop() || wsPath}
+                          </div>
+                          <div className="text-[11px] font-mono text-[#7E88B8] truncate" title={wsPath}>
+                            {wsPath}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleLaunchPcAction('open_in_antigravity', {
+                              targetPath: wsPath,
+                              label: `Antigravity (${wsPath})`
+                            })
+                          }
+                          disabled={Boolean(pcActionLoading)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#232A63] hover:bg-[#313A85] border border-[#4F46E5]/50 text-[11px] font-medium text-white shrink-0 cursor-pointer transition"
+                        >
+                          Open
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Discovered Antigravity Skills */}
+                {pcTelemetry?.antigravity?.skills && pcTelemetry.antigravity.skills.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-[#1E244D]">
+                    <div className="text-[11px] font-mono text-[#8B97C7] uppercase">
+                      Antigravity Built-in Skills ({pcTelemetry.antigravity.skills.length})
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {pcTelemetry.antigravity.skills.map(skill => (
+                        <span
+                          key={skill}
+                          className="px-2.5 py-1 rounded-lg bg-[#161B42] border border-[#293266] text-[11px] font-mono text-[#C4B5FD]"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* CARD 2: INSTALLED DESKTOP APPLICATIONS LAUNCHER */}
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <AppWindow className="w-4 h-4 text-[#818CF8]" />
+                    <h2 className="text-sm font-bold text-white">
+                      Installed PC Applications ({pcTelemetry?.installedApps?.length || 0})
+                    </h2>
+                  </div>
+
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#7E88B8]" />
+                    <input
+                      type="text"
+                      value={pcAppSearch}
+                      onChange={e => setPcAppSearch(e.target.value)}
+                      placeholder="Filter apps (Chrome, Telegram, Notion...)"
+                      className="w-full pl-9 pr-3 py-1.5 rounded-xl bg-[#121638] border border-[#262E5E] text-xs text-white focus:outline-none focus:border-[#6D5DFB]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                  {(pcTelemetry?.installedApps || [])
+                    .filter(
+                      app =>
+                        !pcAppSearch.trim() ||
+                        app.name.toLowerCase().includes(pcAppSearch.toLowerCase()) ||
+                        (app.category || '').toLowerCase().includes(pcAppSearch.toLowerCase())
+                    )
+                    .map(app => (
+                      <div
+                        key={app.id}
+                        className="p-3 rounded-xl bg-[#121638] border border-[#262E5E] hover:border-[#434E99] flex items-center justify-between gap-2 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white truncate" title={app.name}>
+                            {app.name}
+                          </div>
+                          <div className="text-[10px] font-mono text-[#7E88B8] truncate">
+                            {app.category || app.kind}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleLaunchPcAction('launch_app', {
+                              appQuery: app.name,
+                              label: app.name
+                            })
+                          }
+                          disabled={Boolean(pcActionLoading)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#232A63] hover:bg-[#5B54F1] border border-[#3E4A96] text-[11px] font-medium text-white shrink-0 cursor-pointer transition"
+                        >
+                          Buka di PC
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
+
+              {/* CARD 3: FULL WINDOWS PC FILE & DRIVE EXPLORER */}
+              <div className="bg-[#0D1028] border border-[#232954] rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <HardDrive className="w-4 h-4 text-[#818CF8]" />
+                    <h2 className="text-sm font-bold text-white">Full Windows PC Drive &amp; File Explorer</h2>
+                  </div>
+
+                  {/* Drive Pills */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(pcTelemetry?.drives || [{ name: 'C:\\', totalBytes: 0, freeBytes: 0 }, { name: 'D:\\', totalBytes: 0, freeBytes: 0 }]).map(drv => (
+                      <button
+                        key={drv.name}
+                        type="button"
+                        onClick={() => loadPcDirectory(drv.name)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-mono transition cursor-pointer ${
+                          pcBrowsePath.toUpperCase().startsWith(drv.name.toUpperCase())
+                            ? 'bg-[#282F70] border-[#6366F1] text-white font-semibold'
+                            : 'bg-[#121638] border-[#262E5E] text-[#A5B4FC] hover:text-white'
+                        }`}
+                      >
+                        {drv.name}
+                        {drv.totalBytes > 0 && (
+                          <span className="ml-1.5 text-[10px] text-[#7E88B8]">
+                            ({Math.round(drv.freeBytes / 1024 ** 3)} GB free)
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Path Bar */}
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    loadPcDirectory(pcPathInput);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const clean = pcBrowsePath.replace(/\\+$/, '');
+                      const idx = clean.lastIndexOf('\\');
+                      const parent = idx > 2 ? clean.slice(0, idx) : `${clean.slice(0, 2)}\\`;
+                      loadPcDirectory(parent);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-[#121638] border border-[#262E5E] hover:border-[#434E99] text-xs text-white flex items-center gap-1 cursor-pointer"
+                    title="Go up one folder"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" /> Up
+                  </button>
+
+                  <input
+                    type="text"
+                    value={pcPathInput}
+                    onChange={e => setPcPathInput(e.target.value)}
+                    className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl bg-[#090B1E] border border-[#262E5E] focus:border-[#6D5DFB] font-mono text-xs text-white focus:outline-none"
+                  />
+
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-[#232A63] hover:bg-[#2F3882] border border-[#4F46E5]/50 text-xs font-medium text-white cursor-pointer"
+                  >
+                    Browse
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleLaunchPcAction('open_in_antigravity', {
+                        targetPath: pcBrowsePath,
+                        label: `Antigravity (${pcBrowsePath})`
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#5B54F1] to-[#7C3AED] hover:brightness-110 text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Open Folder in Antigravity
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProjectId(pcBrowsePath);
+                      setActiveNav('workspace');
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#161B42] hover:bg-[#1E2556] border border-[#2E3870] text-xs font-medium text-[#C4B5FD] cursor-pointer"
+                  >
+                    Use in Workspace
+                  </button>
+                </form>
+
+                {pcBrowseError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-300 font-mono">
+                    {pcBrowseError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Directory Entries */}
+                  <div className="rounded-xl bg-[#090B1E] border border-[#1E244D] p-3 h-80 overflow-y-auto space-y-1">
+                    {pcBrowseLoading ? (
+                      <div className="py-12 text-center text-xs font-mono text-[#7E88B8]">
+                        Reading directory on Windows PC...
+                      </div>
+                    ) : pcDirItems.length === 0 ? (
+                      <div className="py-12 text-center text-xs font-mono text-[#7E88B8]">
+                        Folder is empty or unavailable.
+                      </div>
+                    ) : (
+                      pcDirItems.map(item => {
+                        const base = pcBrowsePath.replace(/[\\/]+$/, '');
+                        const fullItemPath = `${base}\\${item.name}`;
+                        return (
+                          <button
+                            key={fullItemPath}
+                            type="button"
+                            onClick={() =>
+                              item.isDirectory ? loadPcDirectory(fullItemPath) : readPcFileContent(fullItemPath)
+                            }
+                            className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-left transition cursor-pointer ${
+                              pcPreviewFile === fullItemPath
+                                ? 'bg-[#282F70] text-white'
+                                : 'hover:bg-[#151A3E] text-[#CBD5E1]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {item.isDirectory ? (
+                                <Folder className="w-4 h-4 text-[#60A5FA] shrink-0" />
+                              ) : (
+                                <FileCode2 className="w-4 h-4 text-[#818CF8] shrink-0" />
+                              )}
+                              <span className="truncate font-mono">{item.name}</span>
+                            </span>
+                            <span className="text-[10px] font-mono text-[#7E88B8] shrink-0 pl-2">
+                              {item.isDirectory
+                                ? 'DIR'
+                                : item.sizeBytes !== undefined
+                                ? `${item.sizeBytes < 1024 ? `${item.sizeBytes} B` : `${(item.sizeBytes / 1024).toFixed(1)} KB`}`
+                                : ''}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Inline Redacted File Preview */}
+                  <div className="rounded-xl bg-[#090B1E] border border-[#1E244D] p-3 h-80 flex flex-col">
+                    <div className="flex items-center justify-between pb-2 border-b border-[#1E244D] mb-2 shrink-0">
+                      <span className="text-xs font-mono text-white truncate">
+                        {pcPreviewFile || 'Click any file to preview safely'}
+                      </span>
+                      {pcPreviewContent && (
+                        <button
+                          type="button"
+                          onClick={() => navigator.clipboard.writeText(pcPreviewContent)}
+                          className="p-1 rounded text-[#9CA3D8] hover:text-white cursor-pointer"
+                          title="Copy redacted file content"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex-1 overflow-auto font-mono text-xs text-[#CBD5E1]">
+                      {pcPreviewLoading ? (
+                        <div className="py-12 text-center text-[#7E88B8]">Reading file from PC...</div>
+                      ) : pcPreviewContent !== null ? (
+                        <pre className="whitespace-pre-wrap break-words">{pcPreviewContent}</pre>
+                      ) : (
+                        <div className="py-12 text-center text-[#7E88B8] font-sans">
+                          Select a file on the left to inspect its contents (SSH keys blocked &amp; secrets redacted).
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* TAB 2: FILE EXPLORER */}
           {activeNav === 'files' && (
             <div className="w-full flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 min-h-0">
@@ -1394,9 +1943,26 @@ export default function JarvisAgentWorkspace() {
                     <FolderGit2 className="w-4 h-4 text-[#818CF8]" />
                     Project Tree
                   </span>
-                  <span className="text-[11px] font-mono text-[#7E88B8]">
-                    {loadingFiles ? 'Scanning...' : `${fileTree.length} roots`}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {selectedProjectId && /^[a-zA-Z]:[/\\]/.test(selectedProjectId) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleLaunchPcAction('open_in_antigravity', {
+                            targetPath: selectedProjectId,
+                            label: selectedProjectId
+                          })
+                        }
+                        className="px-2 py-0.5 rounded-md bg-[#232A63] hover:bg-[#313A85] border border-[#4F46E5]/50 text-[10px] font-medium text-white cursor-pointer"
+                        title="Open this Windows folder in Google Antigravity"
+                      >
+                        Antigravity
+                      </button>
+                    )}
+                    <span className="text-[11px] font-mono text-[#7E88B8]">
+                      {loadingFiles ? 'Scanning...' : `${fileTree.length} roots`}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex-1 overflow-y-auto">
                   {loadingFiles ? (

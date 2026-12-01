@@ -73,6 +73,8 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
     if (isSubmitting) return 'Queueing...';
     if (isAnalyzing) return 'Running...';
     switch (selectedTaskType) {
+      case 'pc_action':
+        return 'Execute on PC';
       case 'code_read':
         return 'Run analysis';
       case 'code_edit':
@@ -309,6 +311,34 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
                     type="button"
                     onClick={() =>
                       handleApplyExample(
+                        'Buka folder C:\\Users\\Billion\\Downloads\\workspace\\TATALORA di Antigravity',
+                        'Open TATALORA repository inside Google Antigravity IDE on Windows PC.',
+                        'pc_action'
+                      )
+                    }
+                    className="w-full text-left p-2.5 rounded-lg bg-[#171C47] hover:bg-[#222966] border border-[#2C356E] transition text-white cursor-pointer"
+                  >
+                    <div className="font-semibold text-xs text-[#A5B4FC]">Open Project in Antigravity</div>
+                    <div className="text-[11px] text-[#8B97C7] mt-0.5">Desktop &amp; Antigravity Control</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleApplyExample(
+                        'Tolong buka aplikasi Google Chrome',
+                        'Launch Google Chrome desktop application on Windows PC.',
+                        'pc_action'
+                      )
+                    }
+                    className="w-full text-left p-2.5 rounded-lg bg-[#171C47] hover:bg-[#222966] border border-[#2C356E] transition text-white cursor-pointer"
+                  >
+                    <div className="font-semibold text-xs text-cyan-300">Launch App on PC</div>
+                    <div className="text-[11px] text-[#8B97C7] mt-0.5">Windows Application Launcher</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleApplyExample(
                         'Analyze workspace architecture and entrypoints',
                         'Scan project files, summarize core modules, and propose safe next steps.',
                         'code_read'
@@ -318,20 +348,6 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
                   >
                     <div className="font-semibold text-xs text-[#C4B5FD]">Workspace Architecture Scan</div>
                     <div className="text-[11px] text-[#8B97C7] mt-0.5">Read-only analysis</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleApplyExample(
-                        'Improve validator.js positive integer validation',
-                        'Review validator.js edge cases and generate verified edits in isolated Git worktree.',
-                        'code_edit'
-                      )
-                    }
-                    className="w-full text-left p-2.5 rounded-lg bg-[#171C47] hover:bg-[#222966] border border-[#2C356E] transition text-white cursor-pointer"
-                  >
-                    <div className="font-semibold text-xs text-indigo-300">Validator Patch & Tests</div>
-                    <div className="text-[11px] text-[#8B97C7] mt-0.5">Level 2 Controlled Code Edit</div>
                   </button>
                   <button
                     type="button"
@@ -366,6 +382,7 @@ export const DirectiveComposer: React.FC<DirectiveComposerProps> = ({
             className="w-full h-[42px] bg-[#121638] hover:bg-[#171C45] border border-[#293266] hover:border-[#434E99] rounded-xl pl-10 pr-8 text-[13px] font-medium text-white appearance-none cursor-pointer focus:outline-none focus:border-[#6D5DFB] transition"
           >
             <option value="code_read" className="bg-[#111536]">Read-only analysis</option>
+            <option value="pc_action" className="bg-[#111536]">Desktop &amp; App Control (PC)</option>
             <option value="code_edit" className="bg-[#111536]">Controlled code edit</option>
             <option value="security_audit" className="bg-[#111536]">Security audit</option>
             <option value="test_run" className="bg-[#111536]">Isolated test run</option>

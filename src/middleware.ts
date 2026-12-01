@@ -30,7 +30,17 @@ export async function middleware(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser()
   const { pathname } = request.nextUrl
 
-  const publicRoutes = ['/login', '/unauthorized', '/api/auth', '/api/jarvis/health', '/api/jarvis/workers/claim', '/api/jarvis/workers/heartbeat', '/api/jarvis/admin/sync-workers']
+  const publicRoutes = [
+    '/login',
+    '/unauthorized',
+    '/api/auth',
+    '/api/jarvis/health',
+    '/api/jarvis/workers/claim',
+    '/api/jarvis/workers/heartbeat',
+    '/api/jarvis/workers/pc-bridge',
+    '/api/jarvis/workers/report',
+    '/api/jarvis/admin/sync-workers'
+  ]
   const isPublicRoute = publicRoutes.some(r => pathname.startsWith(r))
 
   if (!user && !isPublicRoute) {

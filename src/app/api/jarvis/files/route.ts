@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { getAuthenticatedUser } from '@/lib/jarvis/auth-helper';
 import { PermissionPolicyService } from '@/lib/jarvis/permission-policy';
+import { PcBridgeStore } from '@/lib/jarvis/pc-bridge';
 
 export interface FileTreeItem {
   name: string;
@@ -18,26 +19,22 @@ const FORBIDDEN_DIRS = new Set([
   'node_modules',
   '.git',
   '.next',
-  '.gemini',
   '.turbo',
   'dist',
   'build',
   'coverage',
-  '.venv',
-  'venv'
+  '$recycle.bin',
+  'system volume information',
+  'windows'
 ]);
 
-const FORBIDDEN_FILES = new Set([
-  '.env',
-  '.env.local',
-  '.env.production',
-  '.env.development',
+const FORBIDDEN_SECRET_KEYS = new Set([
   'id_rsa',
   'id_ed25519',
   'id_ecdsa'
 ]);
 
-function buildFileTree(dirPath: string, rootDir: string, maxDepth = 3, currentDepth = 0): FileTreeItem[] {
+function buildFileTree(dirPath: string, rootDir: string, maxDepth = 2, currentDepth = 0): FileTreeItem[] {
   if (currentDepth > maxDepth) return [];
   if (!fs.existsSync(dirPath)) return [];
 
@@ -46,13 +43,10 @@ function buildFileTree(dirPath: string, rootDir: string, maxDepth = 3, currentDe
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
 
     for (const entry of entries) {
-      if (entry.name.startsWith('.') && entry.name !== '.gitignore' && entry.name !== '.eslintrc.json') {
+      if (FORBIDDEN_DIRS.has(entry.name.toLowerCase()) && currentDepth > 0) {
         continue;
       }
-      if (FORBIDDEN_DIRS.has(entry.name.toLowerCase())) {
-        continue;
-      }
-      if (FORBIDDEN_FILES.has(entry.name.toLowerCase())) {
+      if (FORBIDDEN_SECRET_KEYS.has(entry.name.toLowerCase())) {
         continue;
       }
 
@@ -64,7 +58,7 @@ function buildFileTree(dirPath: string, rootDir: string, maxDepth = 3, currentDe
           name: entry.name,
           relativePath,
           isDirectory: true,
-          children: buildFileTree(fullPath, rootDir, maxDepth, currentDepth + 1)
+          children: currentDepth < maxDepth ? buildFileTree(fullPath, rootDir, maxDepth, currentDepth + 1) : undefined
         });
       } else if (entry.isFile()) {
         try {
@@ -78,7 +72,7 @@ function buildFileTree(dirPath: string, rootDir: string, maxDepth = 3, currentDe
             extension: path.extname(entry.name).toLowerCase()
           });
         } catch {
-          // Skip inaccessible file
+          // Skip locked/inaccessible file
         }
       }
     }
@@ -86,7 +80,6 @@ function buildFileTree(dirPath: string, rootDir: string, maxDepth = 3, currentDe
     console.warn(`[FileTree] Error reading directory ${dirPath}:`, err);
   }
 
-  // Sort directories first, then alphabetically
   return items.sort((a, b) => {
     if (a.isDirectory && !b.isDirectory) return -1;
     if (!a.isDirectory && b.isDirectory) return 1;
@@ -108,30 +101,70 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Query parameter `root` is required.' }, { status: 400 });
   }
 
+  const isWindowsTarget = /^[a-zA-Z]:[/\\]/.test(workspaceRoot);
+
+  // Proxy Windows PC filesystem via outbound HTTPS worker bridge when control plane runs on Linux VPS
+  if (process.platform !== 'win32' && isWindowsTarget) {
+    if (targetFile) {
+      const baseName = path.basename(targetFile).toLowerCase();
+      if (FORBIDDEN_SECRET_KEYS.has(baseName)) {
+        return NextResponse.json({ error: 'Security restriction: Access to SSH private keys is denied.' }, { status: 403 });
+      }
+      const cleanRoot = workspaceRoot.replace(/[\\/]+$/, '');
+      const fullWinPath = `${cleanRoot}\\${targetFile.replace(/\//g, '\\')}`;
+      try {
+        const res = await PcBridgeStore.enqueueCommand<{
+          content: string;
+          sizeBytes: number;
+          modifiedAt: string;
+        }>('read_file', { path: fullWinPath });
+
+        return NextResponse.json({
+          file: targetFile,
+          sizeBytes: res.sizeBytes,
+          modifiedAt: res.modifiedAt,
+          content: PermissionPolicyService.redactSecrets(res.content || '')
+        });
+      } catch (err: unknown) {
+        return NextResponse.json({ error: (err as Error).message }, { status: 503 });
+      }
+    }
+
+    try {
+      const res = await PcBridgeStore.enqueueCommand<{ items: FileTreeItem[] }>('list_dir', {
+        path: workspaceRoot,
+        depth: 2
+      });
+      return NextResponse.json({
+        workspaceRoot,
+        items: res.items || []
+      });
+    } catch (err: unknown) {
+      return NextResponse.json({ error: (err as Error).message }, { status: 503 });
+    }
+  }
+
   const canonicalRoot = path.resolve(workspaceRoot);
   if (!fs.existsSync(canonicalRoot)) {
     return NextResponse.json({ error: `Workspace root does not exist: ${workspaceRoot}` }, { status: 404 });
   }
 
-  // 1. If `file` is provided, return file content with traversal security check
   if (targetFile) {
     const canonicalTarget = path.resolve(canonicalRoot, targetFile);
 
-    // Path traversal check
     if (!canonicalTarget.toLowerCase().startsWith(canonicalRoot.toLowerCase())) {
       return NextResponse.json({ error: 'Security violation: Path traversal detected.' }, { status: 403 });
     }
 
     const baseName = path.basename(canonicalTarget).toLowerCase();
-    if (FORBIDDEN_FILES.has(baseName) || baseName.startsWith('.env')) {
-      return NextResponse.json({ error: 'Security restriction: Access to environment and secret files is denied.' }, { status: 403 });
+    if (FORBIDDEN_SECRET_KEYS.has(baseName)) {
+      return NextResponse.json({ error: 'Security restriction: Access to SSH private keys is denied.' }, { status: 403 });
     }
 
     if (!fs.existsSync(canonicalTarget) || !fs.statSync(canonicalTarget).isFile()) {
       return NextResponse.json({ error: 'File not found.' }, { status: 404 });
     }
 
-    // Limit read size to 1MB
     const stats = fs.statSync(canonicalTarget);
     if (stats.size > 1024 * 1024) {
       return NextResponse.json({ error: 'File exceeds 1MB preview limit.' }, { status: 413 });
@@ -151,8 +184,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // 2. Otherwise return directory tree
-  const tree = buildFileTree(canonicalRoot, canonicalRoot, 3, 0);
+  const isDriveRoot = /^[a-zA-Z]:[/\\]?$/.test(canonicalRoot);
+  const tree = buildFileTree(canonicalRoot, canonicalRoot, isDriveRoot ? 1 : 2, 0);
   return NextResponse.json({
     workspaceRoot: canonicalRoot,
     items: tree

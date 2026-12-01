@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Project } from '@/lib/jarvis/types';
 
-export type JarvisNavTab = 'workspace' | 'files' | 'tasks' | 'approvals' | 'workers' | 'projects' | 'ops';
+export type JarvisNavTab = 'workspace' | 'pc' | 'files' | 'tasks' | 'approvals' | 'workers' | 'projects' | 'ops';
 
 interface SidebarNavigationProps {
   sidebarOpen: boolean;
@@ -66,6 +66,12 @@ export const SidebarNavigation: React.FC<SidebarNavigationProps> = ({
       id: 'workspace',
       label: 'Agent Workspace',
       icon: Sparkles
+    },
+    {
+      id: 'pc',
+      label: 'PC & Antigravity',
+      desc: 'Drives, files & desktop apps',
+      icon: Laptop
     },
     {
       id: 'files',

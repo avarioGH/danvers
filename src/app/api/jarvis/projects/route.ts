@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { execSync } from 'child_process';
 import { getAuthenticatedUser } from '@/lib/jarvis/auth-helper';
+import { PcBridgeStore } from '@/lib/jarvis/pc-bridge';
 
 interface RegisteredWorkspace {
   id: string;
@@ -41,7 +42,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Built-in base workspaces
   const isWindows = process.platform === 'win32';
   const defaultDisposablePath = isWindows
     ? path.resolve('D:/Danvers/workspaces/disposable-e2e-project')
@@ -62,19 +62,40 @@ export async function GET(req: NextRequest) {
     }
   ];
 
+  // Include live Windows PC quickRoots & drives pushed by Windows PC Agent
+  const pcTelemetry = PcBridgeStore.getTelemetry();
+  const pcRoots: RegisteredWorkspace[] = (pcTelemetry?.quickRoots || []).map(qr => ({
+    id: `pc_${qr.path.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}`,
+    name: `${qr.name} (PC)`,
+    rootPath: qr.path,
+    description: `Windows PC path (${pcTelemetry?.hostname || 'Local PC'})`
+  }));
+
   const customRoots = loadCustomWorkspaces();
-  const allRoots = [...defaultRoots, ...customRoots.filter(c => !defaultRoots.some(d => d.rootPath.toLowerCase() === c.rootPath.toLowerCase()))];
+  const seen = new Set<string>();
+  const allRoots: RegisteredWorkspace[] = [];
+
+  for (const item of [...defaultRoots, ...pcRoots, ...customRoots]) {
+    const norm = item.rootPath.trim().toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      allRoots.push(item);
+    }
+  }
 
   const projects = allRoots.map(proj => {
-    let gitInfo = { branch: 'unknown', clean: true, error: undefined as string | undefined };
-    try {
-      if (fs.existsSync(path.join(proj.rootPath, '.git'))) {
-        const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: proj.rootPath }).toString().trim();
-        const status = execSync('git status --porcelain', { cwd: proj.rootPath }).toString().trim();
-        gitInfo = { branch, clean: status.length === 0, error: undefined };
+    let gitInfo = { branch: 'main', clean: true, error: undefined as string | undefined };
+    const isWinPath = /^[a-zA-Z]:[/\\]/.test(proj.rootPath);
+    if (isWindows || !isWinPath) {
+      try {
+        if (fs.existsSync(path.join(proj.rootPath, '.git'))) {
+          const branch = execSync('git rev-parse --abbrev-ref HEAD', { cwd: proj.rootPath }).toString().trim();
+          const status = execSync('git status --porcelain', { cwd: proj.rootPath }).toString().trim();
+          gitInfo = { branch, clean: status.length === 0, error: undefined };
+        }
+      } catch (e: unknown) {
+        gitInfo.error = (e as Error).message;
       }
-    } catch (e: unknown) {
-      gitInfo.error = (e as Error).message;
     }
 
     return {
@@ -100,9 +121,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Fields `name` and `rootPath` are required.' }, { status: 400 });
     }
 
-    const canonicalPath = path.resolve(rootPath);
-    if (!fs.existsSync(canonicalPath) || !fs.statSync(canonicalPath).isDirectory()) {
-      return NextResponse.json({ error: `Path does not exist or is not a directory: ${rootPath}` }, { status: 400 });
+    const isWindowsTarget = /^[a-zA-Z]:[/\\]/.test(rootPath.trim());
+    let canonicalPath = rootPath.trim();
+
+    if (process.platform !== 'win32' && isWindowsTarget) {
+      try {
+        await PcBridgeStore.enqueueCommand('list_dir', { path: canonicalPath, depth: 0 }, 5000);
+      } catch {
+        // Allow registration even if PC Agent is temporarily offline
+      }
+    } else {
+      canonicalPath = path.resolve(rootPath);
+      if (!fs.existsSync(canonicalPath) || !fs.statSync(canonicalPath).isDirectory()) {
+        return NextResponse.json({ error: `Path does not exist or is not a directory: ${rootPath}` }, { status: 400 });
+      }
     }
 
     const custom = loadCustomWorkspaces();

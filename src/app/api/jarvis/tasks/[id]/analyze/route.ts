@@ -39,7 +39,43 @@ export async function POST(
   }
 
   try {
+    const isWindowsTarget =
+      /^[a-zA-Z]:[/\\]/.test(task.scope.workspaceRoot) ||
+      task.type === 'pc_action' ||
+      task.workerId === 'pc_worker_local' ||
+      Boolean(task.workerId && task.workerId.toLowerCase().includes('win'));
+
+    // When hosted on Linux VPS, delegate Windows PC & Antigravity/app directives to the polling Windows PC Agent
+    if (process.platform !== 'win32' && isWindowsTarget) {
+      await TaskStore.appendLog(task.id, {
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        message: 'Directive queued for Windows PC Agent pickup via outbound HTTPS bridge.'
+      });
+      return NextResponse.json({
+        success: true,
+        delegatedToWindowsWorker: true,
+        message: 'Task dispatched to Windows PC Agent queue.',
+        task: await TaskStore.getTask(task.id)
+      });
+    }
+
     const root = path.resolve(task.scope.workspaceRoot);
+
+    // 0. PC Action (Local Windows dev mode)
+    if (task.type === 'pc_action') {
+      await TaskStore.appendLog(task.id, {
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        message: 'Queued for Windows PC Agent execution.'
+      });
+      return NextResponse.json({
+        success: true,
+        delegatedToWindowsWorker: true,
+        message: 'PC action awaiting Windows PC Agent execution.',
+        task: await TaskStore.getTask(task.id)
+      });
+    }
 
     // 1. Read-Only Analysis or Security Audit
     if (task.type === 'code_read' || task.type === 'security_audit') {

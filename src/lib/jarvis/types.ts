@@ -53,7 +53,7 @@ export interface JarvisTask {
   id: string;
   title: string;
   description?: string;
-  type: 'code_read' | 'code_edit' | 'test_run' | 'security_audit' | 'cleanup_proposal' | 'deployment';
+  type: 'code_read' | 'code_edit' | 'test_run' | 'security_audit' | 'cleanup_proposal' | 'deployment' | 'pc_action';
   status: TaskStatus;
   permissionLevel: PermissionLevel;
   scope: TaskScope;
