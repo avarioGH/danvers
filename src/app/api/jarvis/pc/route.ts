@@ -16,12 +16,18 @@ export async function GET(req: NextRequest) {
   const action = searchParams.get('action') || 'telemetry';
 
   if (action === 'telemetry') {
-    return NextResponse.json({ telemetry: PcBridgeStore.getTelemetry() });
+    const telemetry = PcBridgeStore.getTelemetry();
+    const online = telemetry
+      ? Date.now() - new Date(telemetry.updatedAt).getTime() < 120000
+      : false;
+    return NextResponse.json({ online, telemetry });
   }
 
   if (action === 'list_dir') {
     const targetPath = searchParams.get('path') || 'C:\\';
-    const depth = Math.min(3, Math.max(0, Number(searchParams.get('depth') || '1') || 1));
+    const depthParam = searchParams.get('depth');
+    const parsedDepth = depthParam === null ? 1 : Number(depthParam);
+    const depth = Math.min(3, Math.max(0, Number.isFinite(parsedDepth) ? parsedDepth : 1));
     try {
       const data = await PcBridgeStore.enqueueCommand('list_dir', { path: targetPath, depth });
       return NextResponse.json({ success: true, ...data });

@@ -311,6 +311,9 @@ function buildDirectoryItems(dirPath, rootDir, maxDepth = 1, currentDepth = 0) {
       }
     }
   } catch (err) {
+    if (currentDepth > 0) {
+      return [];
+    }
     throw new Error(`Cannot read directory '${dirPath}': ${err.message}`);
   }
 
@@ -728,7 +731,9 @@ async function handleBridgeCommand(cmd) {
   try {
     switch (cmd.action) {
       case 'list_dir': {
-        const data = listPcDirectory(cmd.payload?.path || 'C:\\', Number(cmd.payload?.depth || 1));
+        const rawDepth = cmd.payload?.depth;
+        const parsedDepth = rawDepth === undefined || rawDepth === null ? 1 : Number(rawDepth);
+        const data = listPcDirectory(cmd.payload?.path || 'C:\\', Number.isFinite(parsedDepth) ? parsedDepth : 1);
         return { id: cmd.id, ok: true, data };
       }
       case 'read_file': {

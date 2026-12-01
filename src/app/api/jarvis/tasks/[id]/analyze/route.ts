@@ -24,6 +24,25 @@ export async function POST(
     return NextResponse.json({ error: 'Task not found' }, { status: 404 });
   }
 
+  const isWindowsTarget =
+    /^[a-zA-Z]:[/\\]/.test(task.scope.workspaceRoot) ||
+    task.type === 'pc_action' ||
+    task.workerId === 'pc_worker_local' ||
+    Boolean(task.workerId && task.workerId.toLowerCase().includes('win'));
+
+  if (
+    isWindowsTarget &&
+    (task.status === 'assigned' || task.status === 'running' || task.status === 'succeeded')
+  ) {
+    return NextResponse.json({
+      success: true,
+      delegatedToWindowsWorker: true,
+      alreadyHandledByWorker: true,
+      message: `Directive already ${task.status} by Windows PC Agent.`,
+      task
+    });
+  }
+
   if (task.status !== 'queued' && task.status !== 'assigned') {
     return NextResponse.json({ error: `Cannot execute task in '${task.status}' state.` }, { status: 400 });
   }
@@ -39,12 +58,6 @@ export async function POST(
   }
 
   try {
-    const isWindowsTarget =
-      /^[a-zA-Z]:[/\\]/.test(task.scope.workspaceRoot) ||
-      task.type === 'pc_action' ||
-      task.workerId === 'pc_worker_local' ||
-      Boolean(task.workerId && task.workerId.toLowerCase().includes('win'));
-
     // When hosted on Linux VPS, delegate Windows PC & Antigravity/app directives to the polling Windows PC Agent
     if (process.platform !== 'win32' && isWindowsTarget) {
       await TaskStore.appendLog(task.id, {
